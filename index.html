@@ -165,6 +165,7 @@ function sources(){
   const list = [];
   const own = (store.get('proxy') || '').trim();
   if (own) list.push({name: 'Su intermediario', url: u => own.includes('{url}') ? own.replace('{url}', enc(u)) : own + (own.includes('?') ? '&' : '?') + 't=' + Date.now()});
+  if (!location.hostname.endsWith('github.io')) list.push({name: 'Servidor propio', url: () => 'api/positions?t=' + Date.now()});
   list.push({name: 'Directo', url: u => u});
   list.push({name: 'Intermediario público 1', url: u => 'https://api.allorigins.win/raw?url=' + enc(u)});
   list.push({name: 'Intermediario público 2', url: u => 'https://corsproxy.io/?url=' + enc(u)});
