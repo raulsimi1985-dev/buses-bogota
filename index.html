@@ -206,7 +206,7 @@ function tick(){
   if (!feedTs){ return; }
   const age = Date.now() / 1000 - feedTs;
   const n = visibleBuses().length;
-  const what = filter ? n + ' buses de ' + filter.map(id => routeInfo(id).short).join(', ') : n.toLocaleString('es-CO') + ' buses';
+  const what = filter ? n + ' buses de ' + routeInfo(filter[0]).short : n.toLocaleString('es-CO') + ' buses';
   if (age > 300) setStatus('warn', 'TransMilenio no actualiza · ' + ago(age));
   else setStatus('ok', 'En vivo ' + ago(age) + ' · ' + what);
 }
@@ -309,13 +309,15 @@ const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '
 function search(){
   const q = norm($('q').value.trim());
   if (!q){ $('results').innerHTML = ''; return; }
-  const rs = Object.keys(routes).filter(id => norm(routes[id][0]).startsWith(q)).sort((a, b) => routes[a][0].length - routes[b][0].length || routes[a][0].localeCompare(routes[b][0])).slice(0, 12);
-  const live = new Set(buses.map(b => b.route));
+  const groups = {};
+  for (const id of Object.keys(routes)) if (norm(routes[id][0]).startsWith(q)) (groups[routes[id][0]] ||= []).push(id);
+  const names = Object.keys(groups).sort((a, b) => a.length - b.length || a.localeCompare(b)).slice(0, 12);
   let html = '';
-  if (rs.length){
-    html += '<h3>Rutas</h3><div class="tags">' + rs.map(id => {
-      const r = routeInfo(id), n = buses.filter(b => b.route === id).length;
-      return '<button class="tag' + (filter && filter.includes(id) ? ' on' : '') + '" style="background:' + esc(r.color) + '" data-r="' + esc(id) + '" title="' + esc(r.long) + '">' + esc(r.short) + ' · ' + n + '</button>';
+  if (names.length){
+    html += '<h3>Rutas (toque una para ver solo esos buses)</h3><div class="tags">' + names.map(name => {
+      const ids = groups[name], r = routeInfo(ids[0]), n = buses.filter(b => ids.includes(b.route)).length;
+      const on = filter && filter.join() === ids.join();
+      return '<button class="tag' + (on ? ' on' : '') + '" style="background:' + esc(r.color) + '" data-r="' + esc(ids.join(',')) + '" title="' + esc(r.long) + '">' + esc(name) + ' · ' + n + ' en vía</button>';
     }).join('') + '</div>';
   }
   if (q.length >= 3){
@@ -330,8 +332,8 @@ $('q').addEventListener('input', search);
 $('results').addEventListener('click', e => {
   const t = e.target.closest('.tag');
   if (t){
-    const id = t.dataset.r;
-    filter = filter && filter.length === 1 && filter[0] === id ? null : [id];
+    const ids = t.dataset.r.split(',');
+    filter = filter && filter.join() === ids.join() ? null : ids;
     const list = visibleBuses();
     if (filter && list.length) map.fitBounds(L.latLngBounds(list.map(b => [b.lat, b.lon])).pad(0.2), {maxZoom: 15});
     draw(); tick(); search(); return;
