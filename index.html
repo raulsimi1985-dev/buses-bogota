@@ -78,6 +78,7 @@ dialog button.sec{background:var(--line)}
 {
 const FEED = 'https://gtfs.transmilenio.gov.co/positions.pb';
 const POLL = 20000;
+const GOOGLE = ''; // dirección del script de Google (termina en /exec)
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store = {get(k){try{return localStorage.getItem(k)}catch(e){return null}}, set(k,v){try{v?localStorage.setItem(k,v):localStorage.removeItem(k)}catch(e){}}};
@@ -185,7 +186,29 @@ async function tryFetch(s){
   } finally { clearTimeout(t); }
 }
 
+const googleUrl = () => { const own = (store.get('proxy') || '').trim(); return own.includes('script.google') ? own : GOOGLE; };
+let googleMode = false;
+
+async function getGoogle(url){
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 25000);
+  try {
+    let q;
+    if (filter) q = 'routes=' + enc(filter.join(','));
+    else { const b = map.getBounds().pad(0.3); q = 'box=' + [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map(x => x.toFixed(4)).join(','); }
+    const r = await fetch(url + (url.includes('?') ? '&' : '?') + q + '&t=' + Date.now(), {signal: ctl.signal, cache: 'no-store'});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    if (!d.total) throw new Error('vacío');
+    return {ts: d.ts, total: d.total, buses: d.b.map(a => ({route: a[0], lat: a[1], lon: a[2], plate: a[3], stop: a[4], ts: a[5], id: a[6] || a[3]}))};
+  } finally { clearTimeout(t); }
+}
+
 async function getFeed(){
+  const g = googleUrl();
+  if (g){
+    try { const f = await getGoogle(g); working = 'Script de Google'; googleMode = true; return f; }
+    catch(e){ googleMode = false; if (!store.get('proxy') || store.get('proxy').includes('script.google')) { working = null; throw new Error('Script de Google: ' + (e.message || e)); } }
+  }
   const list = sources();
   if (working){ const s = list.find(x => x.name === working); if (s) try { return await tryFetch(s); } catch(e){} }
   const fails = [];
@@ -208,7 +231,7 @@ function tick(){
   if (!feedTs){ return; }
   const age = Date.now() / 1000 - feedTs;
   const n = visibleBuses().length;
-  const what = filter ? n + ' buses de ' + routeInfo(filter[0]).short : n.toLocaleString('es-CO') + ' buses';
+  const what = filter ? n + ' buses de ' + routeInfo(filter[0]).short : n.toLocaleString('es-CO') + (googleMode ? ' buses en pantalla' : ' buses');
   if (age > 300) setStatus('warn', 'TransMilenio no actualiza · ' + ago(age));
   else setStatus('ok', 'En vivo ' + ago(age) + ' · ' + what);
 }
@@ -271,6 +294,7 @@ function drawStops(){
   }
 }
 map.on('moveend zoomend', draw);
+let moveT; map.on('moveend', () => { if (!googleMode || filter) return; clearTimeout(moveT); moveT = setTimeout(refresh, 600); });
 
 // ---------- Ubicación ----------
 function dist(a, b, c, d){ const R = 6371000, r = Math.PI / 180; const x = (d - b) * r * Math.cos((a + c) / 2 * r), y = (c - a) * r; return Math.sqrt(x * x + y * y) * R; }
@@ -317,9 +341,9 @@ function search(){
   let html = '';
   if (names.length){
     html += '<h3>Rutas (toque una para ver solo esos buses)</h3><div class="tags">' + names.map(name => {
-      const ids = groups[name], r = routeInfo(ids[0]), n = buses.filter(b => ids.includes(b.route)).length;
+      const ids = groups[name], r = routeInfo(ids[0]), n = googleMode ? -1 : buses.filter(b => ids.includes(b.route)).length;
       const on = filter && filter.join() === ids.join();
-      return '<button class="tag' + (on ? ' on' : '') + '" style="background:' + esc(r.color) + '" data-r="' + esc(ids.join(',')) + '" title="' + esc(r.long) + '">' + esc(name) + ' · ' + n + ' en vía</button>';
+      return '<button class="tag' + (on ? ' on' : '') + '" style="background:' + esc(r.color) + '" data-r="' + esc(ids.join(',')) + '" title="' + esc(r.long) + '">' + esc(name) + (n >= 0 ? ' · ' + n + ' en vía' : '') + '</button>';
     }).join('') + '</div>';
   }
   if (q.length >= 3){
@@ -336,13 +360,13 @@ $('results').addEventListener('click', e => {
   if (t){
     const ids = t.dataset.r.split(',');
     filter = filter && filter.join() === ids.join() ? null : ids;
-    const list = visibleBuses();
-    if (filter && list.length) map.fitBounds(L.latLngBounds(list.map(b => [b.lat, b.lon])).pad(0.2), {maxZoom: 15});
-    draw(); tick(); search(); return;
+    const fit = () => { const list = visibleBuses(); if (filter && list.length) map.fitBounds(L.latLngBounds(list.map(b => [b.lat, b.lon])).pad(0.2), {maxZoom: 15}); draw(); tick(); search(); };
+    if (googleMode){ setStatus('', 'Buscando buses…'); refresh().then(fit); } else fit();
+    return;
   }
   const r = e.target.closest('.row'); if (r) map.setView([+r.dataset.lat, +r.dataset.lon], 17);
 });
-$('clear').addEventListener('click', () => { $('q').value = ''; filter = null; search(); draw(); tick(); });
+$('clear').addEventListener('click', () => { $('q').value = ''; const had = filter; filter = null; search(); draw(); tick(); if (had && googleMode) refresh(); });
 
 // ---------- Ajustes ----------
 $('cfg').addEventListener('click', () => {
