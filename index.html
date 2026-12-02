@@ -11,6 +11,7 @@
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,Roboto,sans-serif}
 #map{position:fixed;inset:0;background:#0d1117}
+.dark-tiles{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6)}
 .top{position:fixed;top:10px;left:10px;right:10px;z-index:1000;display:flex;gap:8px;align-items:center}
 .chip{background:rgba(13,17,23,.92);border:1px solid var(--line);border-radius:22px;padding:8px 14px;font-size:14px;display:flex;align-items:center;gap:8px;flex:1;min-width:0}
 .chip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -83,9 +84,9 @@ const store = {get(k){try{return localStorage.getItem(k)}catch(e){return null}},
 
 // ---------- Mapa ----------
 const map = L.map('map', {zoomControl:false, preferCanvas:true}).setView([4.65, -74.09], 13);
-L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-  maxZoom: 19, subdomains: 'abcd',
-  attribution: '© OpenStreetMap · © CARTO · Datos: TRANSMILENIO S.A.'
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, className: 'dark-tiles',
+  attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · Datos: TRANSMILENIO S.A.'
 }).addTo(map);
 const busLayer = L.layerGroup().addTo(map);
 const lblLayer = L.layerGroup().addTo(map);
