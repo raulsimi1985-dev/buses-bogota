@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="theme-color" content="#0d1117">
+<title>Buses Bogotá</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#e6edf3;--mute:#8b949e;--acc:#2ea043;--warn:#d29922;--bad:#f85149}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,Roboto,sans-serif}
+#map{position:fixed;inset:0;background:#0d1117}
+.top{position:fixed;top:10px;left:10px;right:10px;z-index:1000;display:flex;gap:8px;align-items:center}
+.chip{background:rgba(13,17,23,.92);border:1px solid var(--line);border-radius:22px;padding:8px 14px;font-size:14px;display:flex;align-items:center;gap:8px;flex:1;min-width:0}
+.chip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--mute);flex:none}
+.dot.ok{background:var(--acc)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
+.btn{background:rgba(13,17,23,.92);border:1px solid var(--line);color:var(--ink);border-radius:50%;width:44px;height:44px;font-size:20px;display:grid;place-items:center;flex:none;cursor:pointer}
+.side{position:fixed;right:10px;bottom:calc(var(--sheet,190px) + 12px);z-index:1000;display:flex;flex-direction:column;gap:8px}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:1001;background:var(--bg);border-top:1px solid var(--line);border-radius:18px 18px 0 0;padding:10px 14px calc(12px + env(safe-area-inset-bottom));max-height:55vh;overflow:auto}
+.grab{width:40px;height:4px;background:var(--line);border-radius:2px;margin:0 auto 10px}
+.search{display:flex;gap:8px}
+.search input{flex:1;min-width:0;background:var(--card);border:1px solid var(--line);color:var(--ink);border-radius:12px;padding:12px 14px;font-size:16px}
+.search button{background:var(--card);border:1px solid var(--line);color:var(--ink);border-radius:12px;padding:0 14px;font-size:15px}
+h3{font-size:13px;color:var(--mute);font-weight:600;margin:14px 0 6px}
+.list{display:flex;flex-direction:column;gap:6px}
+.row{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;justify-content:space-between;gap:10px;align-items:center;cursor:pointer}
+.row b{font-size:15px}.row small{color:var(--mute);font-size:13px;white-space:nowrap}
+.tags{display:flex;flex-wrap:wrap;gap:6px}
+.tag{border-radius:8px;padding:6px 10px;font-weight:700;font-size:14px;cursor:pointer;border:0;color:#fff}
+.tag.on{outline:2px solid #fff}
+.muted{color:var(--mute);font-size:14px}
+.lbl{background:rgba(13,17,23,.85);border:0;border-radius:4px;color:#fff;font-weight:700;font-size:11px;padding:1px 4px;box-shadow:none}
+.lbl:before{display:none}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--card);color:var(--ink)}
+.leaflet-popup-content{margin:12px 14px;font-size:14px}
+.leaflet-container a.leaflet-popup-close-button{color:var(--mute)}
+.leaflet-control-attribution{background:rgba(13,17,23,.7)!important;color:var(--mute)!important;font-size:10px}
+.leaflet-control-attribution a{color:var(--mute)!important}
+dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;max-width:420px;width:calc(100% - 32px)}
+dialog input{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:10px;font-size:16px;margin:6px 0}
+dialog button{background:var(--acc);border:0;color:#fff;border-radius:10px;padding:10px 16px;font-size:15px;margin-top:8px}
+dialog button.sec{background:var(--line)}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="top">
+  <div class="chip"><i class="dot" id="dot"></i><span id="status">Cargando…</span></div>
+  <button class="btn" id="cfg" title="Ajustes">⚙</button>
+</div>
+<div class="side">
+  <button class="btn" id="me" title="Mi ubicación">◎</button>
+</div>
+<div class="sheet" id="sheet">
+  <div class="grab"></div>
+  <div class="search">
+    <input id="q" placeholder="Ruta (B12, 19-7) o paradero" autocomplete="off">
+    <button id="clear">✕</button>
+  </div>
+  <div id="results"></div>
+  <h3>Paraderos cerca de usted</h3>
+  <div class="list" id="near"><div class="muted">Toque ◎ para usar su ubicación.</div></div>
+</div>
+
+<dialog id="dlg">
+  <b>Ajustes</b>
+  <p class="muted" id="src"></p>
+  <label class="muted">Dirección del intermediario (opcional)</label>
+  <input id="proxy" placeholder="https://mi-intermediario.workers.dev">
+  <div><button id="save">Guardar</button> <button class="sec" id="close">Cerrar</button></div>
+</dialog>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+{
+const FEED = 'https://gtfs.transmilenio.gov.co/positions.pb';
+const POLL = 20000;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = {get(k){try{return localStorage.getItem(k)}catch(e){return null}}, set(k,v){try{v?localStorage.setItem(k,v):localStorage.removeItem(k)}catch(e){}}};
+
+// ---------- Mapa ----------
+const map = L.map('map', {zoomControl:false, preferCanvas:true}).setView([4.65, -74.09], 13);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  maxZoom: 19, subdomains: 'abcd',
+  attribution: '© OpenStreetMap · © CARTO · Datos: TRANSMILENIO S.A.'
+}).addTo(map);
+const busLayer = L.layerGroup().addTo(map);
+const lblLayer = L.layerGroup().addTo(map);
+const stopLayer = L.layerGroup().addTo(map);
+const meLayer = L.layerGroup().addTo(map);
+
+// ---------- Datos fijos ----------
+let routes = {}, stops = [], stopById = {};
+const dataReady = Promise.all([
+  fetch('data/routes.json').then(r => r.ok ? r.json() : {}).catch(() => ({})),
+  fetch('data/stops.json').then(r => r.ok ? r.json() : []).catch(() => [])
+]).then(([r, s]) => {
+  routes = r; stops = s;
+  for (const x of stops) stopById[x[0]] = x;
+});
+
+function routeInfo(id){
+  const r = routes[id];
+  if (!r) return {short: id || '?', long: '', color: '#58a6ff'};
+  let color = r[2] ? '#' + r[2].replace('#','') : '';
+  if (!color || color === '#FFFFFF' || color === '#ffffff') color = r[3] === '1' ? '#e5322d' : r[3] === '6' ? '#e5322d' : '#2f81f7';
+  return {short: r[0] || id, long: r[1], color};
+}
+
+// ---------- Lector de protobuf (GTFS Realtime) ----------
+function readMsg(b, start, end, cb){
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let p = start;
+  const varint = () => { let r = 0, m = 1, x; do { x = b[p++]; r += (x & 127) * m; m *= 128; } while (x >= 128); return r; };
+  while (p < end){
+    const key = varint(), f = Math.floor(key / 8), w = key & 7;
+    if (w === 0) cb(f, w, varint());
+    else if (w === 2){ const len = varint(); cb(f, w, [p, p + len]); p += len; }
+    else if (w === 5){ cb(f, w, dv.getFloat32(p, true)); p += 4; }
+    else if (w === 1){ cb(f, w, dv.getFloat64(p, true)); p += 8; }
+    else throw new Error('wire ' + w);
+  }
+}
+const td = new TextDecoder();
+const str = (b, r) => td.decode(b.subarray(r[0], r[1]));
+
+function decodeFeed(b){
+  let ts = 0; const out = [];
+  readMsg(b, 0, b.length, (f, w, v) => {
+    if (f === 1 && w === 2) readMsg(b, v[0], v[1], (f2, w2, v2) => { if (f2 === 3 && w2 === 0) ts = v2; });
+    if (f === 2 && w === 2){
+      const e = {};
+      readMsg(b, v[0], v[1], (f2, w2, v2) => {
+        if (f2 === 1 && w2 === 2) e.id = str(b, v2);
+        if (f2 === 4 && w2 === 2) readMsg(b, v2[0], v2[1], (f3, w3, v3) => {
+          if (w3 === 2 && f3 === 1) readMsg(b, v3[0], v3[1], (f4, w4, v4) => { if (w4 === 2 && f4 === 5) e.route = str(b, v4); if (w4 === 2 && f4 === 1) e.trip = str(b, v4); });
+          if (w3 === 2 && f3 === 2) readMsg(b, v3[0], v3[1], (f4, w4, v4) => { if (f4 === 1) e.lat = v4; if (f4 === 2) e.lon = v4; if (f4 === 3) e.bear = v4; });
+          if (w3 === 2 && f3 === 8) readMsg(b, v3[0], v3[1], (f4, w4, v4) => { if (w4 === 2 && f4 === 1) e.vid = str(b, v4); if (w4 === 2 && f4 === 2) e.label = str(b, v4); if (w4 === 2 && f4 === 3) e.plate = str(b, v4); });
+          if (w3 === 2 && f3 === 7) e.stop = str(b, v3);
+          if (w3 === 0 && f3 === 5) e.ts = v3;
+        });
+      });
+      if (e.lat && e.lon) out.push(e);
+    }
+  });
+  return {ts, buses: out};
+}
+
+async function ungzip(buf){
+  const b = new Uint8Array(buf);
+  if (b[0] === 0x1f && b[1] === 0x8b && 'DecompressionStream' in window){
+    const s = new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return new Uint8Array(await new Response(s).arrayBuffer());
+  }
+  return b;
+}
+
+// ---------- Fuentes: directo o por intermediario ----------
+const enc = u => encodeURIComponent(u);
+function sources(){
+  const list = [];
+  const own = (store.get('proxy') || '').trim();
+  if (own) list.push({name: 'Su intermediario', url: u => own.includes('{url}') ? own.replace('{url}', enc(u)) : own + (own.includes('?') ? '&' : '?') + 't=' + Date.now()});
+  list.push({name: 'Directo', url: u => u});
+  list.push({name: 'Intermediario público 1', url: u => 'https://api.allorigins.win/raw?url=' + enc(u)});
+  list.push({name: 'Intermediario público 2', url: u => 'https://corsproxy.io/?url=' + enc(u)});
+  list.push({name: 'Intermediario público 3', url: u => 'https://api.codetabs.com/v1/proxy?quest=' + enc(u)});
+  return list;
+}
+let working = null;
+
+async function tryFetch(s){
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 15000);
+  try {
+    const r = await fetch(s.url(FEED + '?t=' + Date.now()), {signal: ctl.signal, cache: 'no-store'});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const feed = decodeFeed(await ungzip(await r.arrayBuffer()));
+    if (!feed.buses.length) throw new Error('vacío');
+    return feed;
+  } finally { clearTimeout(t); }
+}
+
+async function getFeed(){
+  const list = sources();
+  if (working){ const s = list.find(x => x.name === working); if (s) try { return await tryFetch(s); } catch(e){} }
+  const fails = [];
+  for (const s of list){
+    if (s.name === working) continue;
+    try { const f = await tryFetch(s); working = s.name; return f; } catch(e){ fails.push(s.name + ': ' + (e.message || e)); }
+  }
+  working = null;
+  throw new Error(fails.join(' · '));
+}
+
+// ---------- Estado ----------
+let buses = [], feedTs = 0, filter = null, me = null, lastErr = '';
+const prev = {};
+
+function setStatus(kind, text){ $('dot').className = 'dot ' + kind; $('status').textContent = text; }
+function ago(sec){ if (sec < 60) return 'hace ' + Math.max(0, Math.round(sec)) + ' s'; if (sec < 3600) return 'hace ' + Math.round(sec / 60) + ' min'; return 'hace ' + Math.round(sec / 3600) + ' h'; }
+
+function tick(){
+  if (!feedTs){ return; }
+  const age = Date.now() / 1000 - feedTs;
+  const n = visibleBuses().length;
+  const what = filter ? n + ' buses de ' + filter.map(id => routeInfo(id).short).join(', ') : n.toLocaleString('es-CO') + ' buses';
+  if (age > 300) setStatus('warn', 'TransMilenio no actualiza · ' + ago(age));
+  else setStatus('ok', 'En vivo ' + ago(age) + ' · ' + what);
+}
+
+async function refresh(){
+  try {
+    const f = await getFeed();
+    for (const b of buses){ prev[b.id] = [b.lat, b.lon]; }
+    buses = f.buses; feedTs = f.ts || Date.now() / 1000; lastErr = '';
+    draw(); tick();
+  } catch(e){
+    lastErr = e.message || String(e);
+    if (!buses.length) setStatus('bad', 'No se pudo leer TransMilenio · toque ⚙');
+  }
+}
+
+function visibleBuses(){ return filter ? buses.filter(b => filter.includes(b.route)) : buses; }
+
+function popupHtml(b){
+  const r = routeInfo(b.route);
+  const st = b.stop && stopById[b.stop];
+  const age = b.ts ? ago(Date.now() / 1000 - b.ts) : '';
+  return '<b style="font-size:16px">' + esc(r.short) + '</b>' + (r.long ? '<br>' + esc(r.long) : '') +
+    (st ? '<br><span class="muted">Última parada: ' + esc(st[1]) + '</span>' : '') +
+    (b.plate ? '<br><span class="muted">Placa ' + esc(b.plate) + '</span>' : '') +
+    (age ? '<br><span class="muted">Reportó ' + age + '</span>' : '');
+}
+
+function draw(){
+  busLayer.clearLayers(); lblLayer.clearLayers();
+  const z = map.getZoom(), bounds = map.getBounds().pad(0.2);
+  const list = visibleBuses();
+  const showLbl = z >= 15 || (filter && list.length < 60);
+  let nl = 0;
+  for (const b of list){
+    if (!bounds.contains([b.lat, b.lon])) continue;
+    const r = routeInfo(b.route);
+    const m = L.circleMarker([b.lat, b.lon], {radius: z >= 15 ? 7 : z >= 13 ? 5 : 3, color: '#0d1117', weight: 1, fillColor: r.color, fillOpacity: 1});
+    m.bindPopup(() => popupHtml(b));
+    busLayer.addLayer(m);
+    if (showLbl && nl < 300){
+      nl++;
+      lblLayer.addLayer(L.tooltip({permanent: true, direction: 'top', offset: [0, -6], className: 'lbl', interactive: false}).setLatLng([b.lat, b.lon]).setContent(esc(r.short)));
+    }
+  }
+  drawStops();
+}
+
+function drawStops(){
+  stopLayer.clearLayers();
+  if (map.getZoom() < 16) return;
+  const bd = map.getBounds();
+  let n = 0;
+  for (const s of stops){
+    if (!bd.contains([s[2], s[3]])) continue;
+    if (++n > 400) break;
+    L.circleMarker([s[2], s[3]], {radius: 4, color: '#8b949e', weight: 2, fillColor: '#0d1117', fillOpacity: 1})
+      .bindPopup('<b>' + esc(s[1]) + '</b>' + (s[4] ? '<br><span class="muted">Código ' + esc(s[4]) + '</span>' : ''))
+      .addTo(stopLayer);
+  }
+}
+map.on('moveend zoomend', draw);
+
+// ---------- Ubicación ----------
+function dist(a, b, c, d){ const R = 6371000, r = Math.PI / 180; const x = (d - b) * r * Math.cos((a + c) / 2 * r), y = (c - a) * r; return Math.sqrt(x * x + y * y) * R; }
+
+function showNear(){
+  if (!me || !stops.length) return;
+  const near = stops.map(s => [dist(me[0], me[1], s[2], s[3]), s]).filter(x => x[0] < 600).sort((a, b) => a[0] - b[0]).slice(0, 8);
+  $('near').innerHTML = near.length ? near.map(([d, s]) =>
+    '<div class="row" data-lat="' + s[2] + '" data-lon="' + s[3] + '"><b>' + esc(s[1]) + '</b><small>' + Math.round(d) + ' m</small></div>').join('')
+    : '<div class="muted">No hay paraderos a menos de 600 m.</div>';
+}
+$('near').addEventListener('click', e => { const r = e.target.closest('.row'); if (r) map.setView([+r.dataset.lat, +r.dataset.lon], 17); });
+
+let watching = false, follow = true;
+$('me').addEventListener('click', () => {
+  follow = true;
+  if (me) map.setView(me, 16);
+  if (watching) return;
+  if (!navigator.geolocation){ $('near').innerHTML = '<div class="muted">Este navegador no da la ubicación.</div>'; return; }
+  watching = true;
+  navigator.geolocation.watchPosition(p => {
+    const first = !me;
+    me = [p.coords.latitude, p.coords.longitude];
+    meLayer.clearLayers();
+    L.circle(me, {radius: p.coords.accuracy, color: '#2f81f7', weight: 0, fillOpacity: .15}).addTo(meLayer);
+    L.circleMarker(me, {radius: 8, color: '#fff', weight: 3, fillColor: '#2f81f7', fillOpacity: 1}).addTo(meLayer);
+    if (first || follow) map.setView(me, Math.max(map.getZoom(), 16));
+    follow = false;
+    dataReady.then(showNear);
+  }, err => {
+    watching = false;
+    $('near').innerHTML = '<div class="muted">No dio permiso de ubicación. Actívelo en el navegador y vuelva a tocar ◎.</div>';
+  }, {enableHighAccuracy: true, maximumAge: 10000});
+});
+
+// ---------- Búsqueda ----------
+const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, '');
+function search(){
+  const q = norm($('q').value.trim());
+  if (!q){ $('results').innerHTML = ''; return; }
+  const rs = Object.keys(routes).filter(id => norm(routes[id][0]).startsWith(q)).sort((a, b) => routes[a][0].length - routes[b][0].length || routes[a][0].localeCompare(routes[b][0])).slice(0, 12);
+  const live = new Set(buses.map(b => b.route));
+  let html = '';
+  if (rs.length){
+    html += '<h3>Rutas</h3><div class="tags">' + rs.map(id => {
+      const r = routeInfo(id), n = buses.filter(b => b.route === id).length;
+      return '<button class="tag' + (filter && filter.includes(id) ? ' on' : '') + '" style="background:' + esc(r.color) + '" data-r="' + esc(id) + '" title="' + esc(r.long) + '">' + esc(r.short) + ' · ' + n + '</button>';
+    }).join('') + '</div>';
+  }
+  if (q.length >= 3){
+    const ss = stops.filter(s => norm(s[1]).includes(q) || norm(s[4]) === q).slice(0, 8);
+    if (ss.length) html += '<h3>Paraderos y estaciones</h3><div class="list">' + ss.map(s =>
+      '<div class="row" data-lat="' + s[2] + '" data-lon="' + s[3] + '"><b>' + esc(s[1]) + '</b><small>' + esc(s[4]) + '</small></div>').join('') + '</div>';
+  }
+  if (!html) html = '<div class="muted" style="margin-top:10px">' + (Object.keys(routes).length ? 'No encontré esa ruta o paradero.' : 'Las rutas todavía se están descargando; intente en unos minutos.') + '</div>';
+  $('results').innerHTML = html;
+}
+$('q').addEventListener('input', search);
+$('results').addEventListener('click', e => {
+  const t = e.target.closest('.tag');
+  if (t){
+    const id = t.dataset.r;
+    filter = filter && filter.length === 1 && filter[0] === id ? null : [id];
+    const list = visibleBuses();
+    if (filter && list.length) map.fitBounds(L.latLngBounds(list.map(b => [b.lat, b.lon])).pad(0.2), {maxZoom: 15});
+    draw(); tick(); search(); return;
+  }
+  const r = e.target.closest('.row'); if (r) map.setView([+r.dataset.lat, +r.dataset.lon], 17);
+});
+$('clear').addEventListener('click', () => { $('q').value = ''; filter = null; search(); draw(); tick(); });
+
+// ---------- Ajustes ----------
+$('cfg').addEventListener('click', () => {
+  $('proxy').value = store.get('proxy') || '';
+  $('src').textContent = working ? 'Leyendo datos por: ' + working + '.' : 'No se pudo leer TransMilenio. ' + (lastErr ? 'Detalle: ' + lastErr : '');
+  $('dlg').showModal();
+});
+$('close').addEventListener('click', () => $('dlg').close());
+$('save').addEventListener('click', () => { store.set('proxy', $('proxy').value.trim()); working = null; $('dlg').close(); setStatus('', 'Probando…'); refresh(); });
+
+// ---------- Hoja inferior: ajusta los botones ----------
+new ResizeObserver(() => document.documentElement.style.setProperty('--sheet', $('sheet').offsetHeight + 'px')).observe($('sheet'));
+
+// ---------- Arranque ----------
+dataReady.then(() => { search(); showNear(); });
+refresh();
+setInterval(refresh, POLL);
+setInterval(tick, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+}
+</script>
+</body>
+</html>
