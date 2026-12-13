@@ -199,24 +199,34 @@ const dataReady = Promise.all([
 // Rutas dobles (ej. CB118 = "B118 San Cristóbal Norte || C118 Suba Berlín"):
 // según el sentido en que va el bus, mostramos el código real (B118 o C118) y su destino.
 const wordsOf = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter(w => w.length > 2);
-function busLabel(b){
-  const r = routeInfo(b.route);
-  if (!r.long || !r.long.includes('||')) return r;
+function routeParts(r){
+  if (!r.long || !r.long.includes('||')) return null;
   const parts = r.long.split('||').map(x => x.trim()).filter(Boolean).map(x => { const m = x.match(/^(\S+)\s+(.*)$/); return m ? {code: m[1], dest: m[2]} : {code: x, dest: ''}; });
-  if (parts.length < 2 || !parts.every(p => /\d/.test(p.code) && p.code.length <= 6)) return r; // ej. "Kennedy Central || Banderas" no es ruta doble
-  let pick = null;
-  if (b.m){
-    const d = b.m.d, last = d.p.length && stopById[d.p[d.p.length - 1]];
-    const hint = wordsOf((d.h || '') + ' ' + (last ? last[1] : ''));
+  if (parts.length < 2 || !parts.every(p => /\d/.test(p.code) && p.code.length <= 6)) return null; // ej. "Kennedy Central || Banderas" no es ruta doble
+  return parts;
+}
+// Rutas dobles (ej. CB118 = "B118 San Cristóbal Norte || C118 Suba Berlín"): muchas son un circuito.
+// Buscamos en el recorrido el paradero que más se parece a uno de los destinos (el punto de vuelta):
+// antes de ese punto el bus va con un código; después, con el otro.
+function busLabel(b){
+  const r = routeInfo(b.route), parts = routeParts(r);
+  if (!parts || !b.m) return r;
+  const d = b.m.d;
+  if (d.anchor === undefined){
+    d.anchor = null;
+    if (!d.pa) stopsBetween(d, 0, 0);
     let best = 0;
-    for (const p of parts){
-      if (d.h && d.h.toUpperCase().includes(p.code.toUpperCase())){ pick = p; break; }
-      const sc = wordsOf(p.dest).filter(w => hint.includes(w)).length;
-      if (sc > best){ best = sc; pick = p; }
-    }
+    parts.forEach((p, k) => {
+      const w = wordsOf(p.dest); if (!w.length) return;
+      d.p.forEach((sid, i) => { const st = stopById[sid]; if (!st) return;
+        const sc = wordsOf(st[1]).filter(x => w.includes(x)).length / w.length;
+        if (sc >= 0.5 && (sc > best || (sc === best && d.anchor && d.anchor.k === k))){ best = sc; d.anchor = {k, i}; } });
+    });
   }
-  if (!pick) return r; // todavía no sabemos el sentido: dejamos el nombre doble
-  return {short: pick.code, long: pick.dest, color: r.color};
+  if (!d.anchor) return r;
+  const a = projAlong(b), k = a <= d.pa[d.anchor.i] + 50 ? d.anchor.k : (parts.length === 2 ? 1 - d.anchor.k : -1);
+  if (k < 0) return r;
+  return {short: parts[k].code, long: parts[k].dest, color: r.color};
 }
 
 function routeInfo(id){
@@ -490,7 +500,8 @@ async function refresh(){
 
 // Buses "fantasma": los que llevan más de 10 minutos sin reportar posición se esconden
 function alive(b){ return !b.ts || Date.now() / 1000 - b.ts < 600; }
-function visibleBuses(){ return buses.filter(b => alive(b) && (!filter || filter.includes(b.route))); }
+let filterName = null; // ej. "B118" cuando la ruta real es la doble CB118
+function visibleBuses(){ return buses.filter(b => alive(b) && (!filter || (filter.includes(b.route) && (!filterName || routeInfo(b.route).short === filterName || !b.m || busLabel(b).short === filterName)))); }
 
 function popupHtml(b){
   const r = busLabel(b);
@@ -658,14 +669,18 @@ function search(){
   const q = norm($('q').value.trim());
   if (!q){ $('results').innerHTML = ''; return; }
   const groups = {};
-  for (const id of Object.keys(routes)) if (norm(routes[id][0]).startsWith(q)) (groups[routes[id][0]] ||= []).push(id);
+  for (const id of Object.keys(routes)){
+    const r = routes[id], names = [r[0]];
+    const parts = routeParts({long: r[1]}); if (parts) for (const p of parts) names.push(p.code); // ej. B118 y C118 dentro de CB118
+    for (const n of names) if (norm(n).startsWith(q)){ (groups[n] ||= []).includes(id) || groups[n].push(id); }
+  }
   const names = Object.keys(groups).sort((a, b) => a.length - b.length || a.localeCompare(b)).slice(0, 12);
   let html = '';
   if (names.length){
     html += '<h3>Rutas (toque una para ver solo esos buses)</h3><div class="tags">' + names.map(name => {
       const ids = groups[name], r = routeInfo(ids[0]), n = googleMode ? -1 : buses.filter(b => ids.includes(b.route)).length;
-      const on = filter && filter.join() === ids.join();
-      return '<button class="tag' + (on ? ' on' : '') + '" style="background:' + esc(r.color) + '" data-r="' + esc(ids.join(',')) + '" title="' + esc(r.long) + '">' + esc(name) + (n >= 0 ? ' · ' + n + ' en vía' : '') + '</button>';
+      const on = filter && filter.join() === ids.join() && (filterName || routeInfo(ids[0]).short) === name;
+      return '<button class="tag' + (on ? ' on' : '') + '" style="background:' + esc(r.color) + '" data-r="' + esc(ids.join(',')) + '" data-n="' + esc(name) + '" title="' + esc(r.long) + '">' + esc(name) + (n >= 0 ? ' · ' + n + ' en vía' : '') + '</button>';
     }).join('') + '</div>';
   }
   if (q.length >= 3){
@@ -682,7 +697,8 @@ $('results').addEventListener('click', e => {
   const t = e.target.closest('.tag');
   if (t){
     const ids = t.dataset.r.split(',');
-    filter = filter && filter.join() === ids.join() ? null : ids; setTimeout(showAlertBtn, 0);
+    const same = filter && filter.join() === ids.join() && filterName === (t.dataset.n || null);
+    filter = same ? null : ids; filterName = same ? null : (t.dataset.n || null); setTimeout(showAlertBtn, 0);
     if (filter) addRecent({t: 'r', label: routeInfo(ids[0]).short, ids});
     const fit = () => { draw(); tick(); search(); renderRoutePanel(); if ($('q') === document.activeElement) $('q').blur(); };
     if (googleMode){ setStatus('', 'Buscando buses…'); refresh().then(fit); } else fit();
@@ -690,7 +706,7 @@ $('results').addEventListener('click', e => {
   }
   const r = e.target.closest('.row'); if (r){ setSheet(false); centerOn([+r.dataset.lat, +r.dataset.lon], 17); }
 });
-$('clear').addEventListener('click', () => { $('q').value = ''; $('placeRes').innerHTML = ''; const had = filter; filter = null; search(); draw(); tick(); showAlertBtn(); if (had && googleMode) refresh(); });
+$('clear').addEventListener('click', () => { filterName = null; $('q').value = ''; $('placeRes').innerHTML = ''; const had = filter; filter = null; search(); draw(); tick(); showAlertBtn(); if (had && googleMode) refresh(); });
 
 // ---------- Ajustes ----------
 $('cfg').addEventListener('click', () => {
@@ -766,7 +782,7 @@ async function drawRoute(){
 // ---------- Panel de la ruta: todos sus buses, por dónde van y cuánto les falta ----------
 function renderRoutePanel(){
   if (!filter){ $('routePanel').innerHTML = ''; return; }
-  const name = routeInfo(filter[0]).short;
+  const name = filterName || routeInfo(filter[0]).short;
   const list = visibleBuses();
   // paradero de la ruta más cercano a usted (en cada sentido)
   const myStop = {};
@@ -1027,7 +1043,7 @@ $('stopClose').addEventListener('click', () => { openStop = null; $('stopDlg').c
 $('stopDlg').addEventListener('close', () => { openStop = null; });
 
 function setFilter(ids){
-  filter = ids; showAlertBtn();
+  filter = ids; filterName = null; showAlertBtn();
   if (googleMode){ setStatus('', 'Buscando buses…'); refresh(); }
   const list = visibleBuses();
   if (filter && list.length) map.fitBounds(L.latLngBounds(list.map(b => [b.lat, b.lon])).pad(0.2), {maxZoom: 15, paddingTopLeft: [20, 70], paddingBottomRight: [20, $('sheet').offsetHeight + 20]});
