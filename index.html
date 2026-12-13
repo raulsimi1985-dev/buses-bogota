@@ -657,6 +657,8 @@ $('nearBus').addEventListener('click', e => { const r = e.target.closest('.row')
 let watching = false, follow = true, locStart = 0, bestAcc = 9999, userMoved = false;
 map.on('dragstart', () => { userMoved = true; followPaused = true; }); // mover el mapa no deja de seguir el bus: solo deja de centrarlo
 $('me').addEventListener('click', () => {
+  // ◎ = ver dónde estoy yo. Si va siguiendo un bus, lo sigue resaltando pero deja de llevarlo al bus (para volver: "Ver bus")
+  if (typeof followId !== 'undefined' && followId) followPaused = true;
   follow = true; if (userMoved && googleMode){ userMoved = false; setTimeout(refresh, 100); } userMoved = false;
   if (me) centerOn(me, Math.max(map.getZoom(), 16));
   if (watching) return;
