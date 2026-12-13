@@ -434,26 +434,30 @@ function popupHtml(b){
 // TransMilenio manda la posición de cada bus más o menos cada minuto.
 // Entre una y otra, la app adelanta el bus según su velocidad y rumbo, y lo desliza suave.
 function predict(b){
-  if (b.m){ // pegado a la ruta: avanza por la línea del recorrido
-    const el = Date.now() / 1000 - (b.vts || 0);
-    const adv = b.speed && el > 0 && el <= 150 ? b.speed * Math.min(el, 45) : 0;
-    return pointAt(b.m.d, Math.min(b.m.along + adv, b.m.d.c[b.m.d.c.length - 1]));
-  }
-  if (!b.speed || b.head == null || !b.vts) return [b.lat, b.lon];
-  const el = Date.now() / 1000 - b.vts;
-  if (el <= 0 || el > 150) return [b.lat, b.lon];
-  const d = b.speed * Math.min(el, 45), r = Math.PI / 180, h = b.head * r;
-  return [b.lat + d * Math.cos(h) / 111320, b.lon + d * Math.sin(h) / (111320 * Math.cos(b.lat * r))];
+  // Solo se adelanta el bus si sabemos por qué calle va (pegado a su ruta).
+  // Si no, se deja exactamente donde TransMilenio dijo, para que no "vuele" por encima de casas y parques.
+  if (b.m) return pointAt(b.m.d, projAlong(b));
+  return [b.lat, b.lon];
 }
-let live = []; const shown = {};
+let live = []; const shown = {}, shownA = {};
 setInterval(() => {
   if (document.hidden || map.getZoom() < 13 || live.length > 1500) return;
   for (const it of live){
-    const tg = predict(it.b), c = it.cur;
-    const dLat = tg[0] - c[0], dLon = tg[1] - c[1];
-    if (Math.abs(dLat) < 1e-7 && Math.abs(dLon) < 1e-7) continue;
-    c[0] += dLat * 0.25; c[1] += dLon * 0.25;
-    it.m.setLatLng(c); shown[it.id] = c;
+    const b = it.b;
+    if (b.m && it.a != null && it.d === b.m.d){
+      // se desliza por la línea de la ruta, siguiendo las curvas de la calle
+      const ta = projAlong(b), da = ta - it.a;
+      if (Math.abs(da) < 0.5) continue;
+      it.a += Math.abs(da) > 3000 ? da : da * 0.25;
+      const c = pointAt(b.m.d, it.a); it.cur[0] = c[0]; it.cur[1] = c[1];
+      shownA[it.id] = {d: it.d, a: it.a};
+    } else {
+      const tg = predict(b);
+      if (b.m){ it.d = b.m.d; it.a = projAlong(b); shownA[it.id] = {d: it.d, a: it.a}; }
+      if (Math.abs(tg[0] - it.cur[0]) < 1e-7 && Math.abs(tg[1] - it.cur[1]) < 1e-7) continue;
+      it.cur[0] = tg[0]; it.cur[1] = tg[1]; // sin ruta conocida: salta directo, sin cruzar manzanas
+    }
+    it.m.setLatLng(it.cur); shown[it.id] = it.cur;
   }
 }, 500);
 
@@ -466,8 +470,10 @@ function draw(){
   for (const b of list){
     if (!bounds.contains([b.lat, b.lon])) continue;
     const r = routeInfo(b.route), id = b.id || b.plate;
-    const tg = predict(b), old = id && shown[id];
-    const cur = old && dist(old[0], old[1], tg[0], tg[1]) < 1500 ? old.slice() : tg.slice();
+    const tg = predict(b), oa = id && shownA[id];
+    let cur = tg.slice(), a0 = null, d0 = null;
+    if (b.m && oa && oa.d === b.m.d && Math.abs(projAlong(b) - oa.a) < 3000){ a0 = oa.a; d0 = oa.d; cur = pointAt(oa.d, oa.a); }
+    else if (b.m){ a0 = projAlong(b); d0 = b.m.d; }
     const hd = headingOf(b);
     const m = (z >= 14 && hd != null)
       ? L.marker(cur, {icon: L.divIcon({className: 'bus', html: '<div style="transform:rotate(' + Math.round(hd) + 'deg)">' + ARROW(r.color, fresh(b)[0]) + '</div>', iconSize: [24, 24], iconAnchor: [12, 12]})})
@@ -475,7 +481,7 @@ function draw(){
     m.bindPopup(() => popupHtml(b));
     if (showLbl && nl < 300){ nl++; m.bindTooltip(esc(r.short), {permanent: true, direction: 'top', offset: [0, -8], className: 'lbl', interactive: false}); }
     busLayer.addLayer(m);
-    if (id){ shown[id] = cur; live.push({id, b, m, cur}); }
+    if (id){ shown[id] = cur; live.push({id, b, m, cur, a: a0, d: d0}); }
   }
   drawStops();
   drawRoute();
