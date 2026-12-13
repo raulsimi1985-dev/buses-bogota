@@ -101,6 +101,7 @@ dialog button.sec{background:var(--line)}
     <button id="clear">✕</button>
   </div>
   <div id="results"></div>
+  <div id="routePanel"></div>
   <div class="extra">
   <h3>Buses cerca de usted</h3>
   <div class="list" id="nearBus"><div class="muted">Buscando su ubicación…</div></div>
@@ -441,7 +442,7 @@ async function refresh(){
     buses = f.buses; feedTs = f.ts || Date.now() / 1000; lastErr = ''; setTimeout(showNearBuses, 0);
     for (const b of buses) if (pathSync[b.route] && pathSync[b.route].length) matchBus(b, pathSync[b.route]);
     buildTraffic(); checkLearned(); draw(); tick(); updateFollow(); checkAlarm(); if (openStop) showStop(openStop);
-    matchVisible(); checkDest(); if (favs.length) updateFavs();
+    matchVisible(); checkDest(); if (filter) renderRoutePanel(); if (favs.length) updateFavs();
   } catch(e){
     lastErr = e.message || String(e);
     if (!buses.length) setStatus('bad', 'No se pudo leer TransMilenio · toque ⚙');
@@ -643,7 +644,7 @@ $('results').addEventListener('click', e => {
   if (t){
     const ids = t.dataset.r.split(',');
     filter = filter && filter.join() === ids.join() ? null : ids; setTimeout(showAlertBtn, 0);
-    const fit = () => { const list = visibleBuses(); if (filter && list.length) map.fitBounds(L.latLngBounds(list.map(b => [b.lat, b.lon])).pad(0.2), {maxZoom: 15, paddingTopLeft: [20, 70], paddingBottomRight: [20, $('sheet').offsetHeight + 20]}); draw(); tick(); search(); };
+    const fit = () => { draw(); tick(); search(); renderRoutePanel(); if ($('q') === document.activeElement) $('q').blur(); };
     if (googleMode){ setStatus('', 'Buscando buses…'); refresh().then(fit); } else fit();
     return;
   }
@@ -689,21 +690,77 @@ function project(d, lat, lon){
 }
 const routeLayer = L.layerGroup().addTo(map);
 let routeKey = '';
+// El recorrido se pinta de un color distinto al de los buses, para que se vean bien encima
+const LINE_COLORS = ['#8b5cf6', '#14b8a6', '#f97316', '#ec4899'];
+let routeDirs = [];
 async function drawRoute(){
   const key = filter ? filter.join() : '';
   if (key === routeKey) return;
-  routeKey = key; routeLayer.clearLayers();
-  if (!filter) return;
+  routeKey = key; routeLayer.clearLayers(); routeDirs = [];
+  if (!filter) { renderRoutePanel(); return; }
+  const all = [];
   for (const rid of filter){
     const ds = await loadPath(rid);
     if (routeKey !== key) return;
-    const color = routeInfo(rid).color;
-    for (const d of ds){
-      L.polyline(d.s, {color, weight: 5, opacity: .55, interactive: false}).addTo(routeLayer);
-      for (const sid of d.p){ const st = stopById[sid]; if (st) L.circleMarker([st[2], st[3]], {radius: 3, color, weight: 2, fillColor: '#0d1117', fillOpacity: 1}).bindPopup('<b>' + esc(st[1]) + '</b><br><button class="pbtn" data-stop="' + esc(sid) + '">⏱ Ver qué buses vienen</button>').addTo(routeLayer); }
-    }
+    for (const d of ds) all.push({rid, d});
   }
+  all.forEach(({rid, d}, k) => {
+    const color = LINE_COLORS[k % LINE_COLORS.length];
+    const last = stopById[d.p[d.p.length - 1]];
+    routeDirs.push({rid, d, color, to: last ? last[1] : ''});
+    L.polyline(d.s, {color: '#ffffff', weight: 9, opacity: .7, interactive: false}).addTo(routeLayer);
+    L.polyline(d.s, {color, weight: 5, opacity: .95, interactive: false}).addTo(routeLayer);
+    for (const sid of d.p){ const st = stopById[sid]; if (st) L.circleMarker([st[2], st[3]], {radius: 4, color, weight: 2, fillColor: '#ffffff', fillOpacity: 1}).bindPopup('<b>' + esc(st[1]) + '</b><br><button class="pbtn" data-stop="' + esc(sid) + '">⏱ Ver qué buses vienen</button>').addTo(routeLayer); }
+  });
+  const lines = routeLayer.getLayers().filter(l => l instanceof L.Polyline);
+  if (lines.length){
+    let bb = lines[0].getBounds(); for (const l of lines) bb = bb.extend(l.getBounds());
+    map.fitBounds(bb, {paddingTopLeft: [20, 70], paddingBottomRight: [20, $('sheet').offsetHeight + 20], maxZoom: 16});
+  }
+  renderRoutePanel();
 }
+
+// ---------- Panel de la ruta: todos sus buses, por dónde van y cuánto les falta ----------
+function renderRoutePanel(){
+  if (!filter){ $('routePanel').innerHTML = ''; return; }
+  const name = routeInfo(filter[0]).short;
+  const list = visibleBuses();
+  // paradero de la ruta más cercano a usted (en cada sentido)
+  const myStop = {};
+  if (me) for (const rd of routeDirs){
+    let best = null;
+    rd.d.p.forEach(sid => { const st = stopById[sid]; if (!st) return; const dd = dist(me[0], me[1], st[2], st[3]); if (dd < 900 && (!best || dd < best.dd)) best = {sid, dd}; });
+    if (best) myStop[rd.rid + '|' + rd.d.p[0]] = best;
+  }
+  const rows = list.map(b => {
+    const r = busLabel(b);
+    let where = '', toMe = null, nextSt = '', col = '';
+    if (b.m){
+      const d = b.m.d, a = projAlong(b);
+      const rd = routeDirs.find(x => x.d === d); if (rd) col = rd.color;
+      if (!d.pa) stopsBetween(d, 0, 0);
+      const i = d.pa.findIndex(x => x > a + 20);
+      if (i >= 0){ const st = stopById[d.p[i]]; if (st){ nextSt = st[1]; const m = travelMin(d, a, d.pa[i], isTroncal(b.route), b.speed); where = 'llega a ' + st[1] + ' en ' + etaTxt(m * learnK(isTroncal(b.route))); } }
+      else where = 'terminando el recorrido';
+      const ms = rd && myStop[rd.rid + '|' + d.p[0]];
+      if (ms){ const k = d.p.indexOf(ms.sid), sa = d.pa[k]; if (sa > a){ const n = stopsBetween(d, a, sa); toMe = (travelMin(d, a, sa, isTroncal(b.route), b.speed) + n * (isTroncal(b.route) ? 25 : 10) / 60) * learnK(isTroncal(b.route)); } }
+    } else {
+      const st = b.stop && stopById[b.stop]; where = st ? 'va por ' + st[1] : 'ubicando…';
+    }
+    return {b, r, where, toMe, col};
+  }).sort((x, y) => (x.toMe ?? 1e9) - (y.toMe ?? 1e9));
+  const legend = routeDirs.map(rd => '<span style="display:inline-flex;align-items:center;gap:4px;margin-right:10px"><i style="width:18px;height:5px;border-radius:3px;background:' + rd.color + ';display:inline-block"></i>hacia ' + esc(rd.to) + '</span>').join('');
+  $('routePanel').innerHTML = '<h3>' + esc(name) + ' · ' + list.length + ' buses en vía</h3>' + (legend ? '<div class="muted" style="margin-bottom:6px">' + legend + '</div>' : '') +
+    '<div class="list">' + (rows.map(x => '<div class="row" data-bus="' + esc(x.b.id || x.b.plate) + '" style="' + (x.col ? 'border-left:5px solid ' + x.col : '') + '"><b>' + fresh(x.b)[1] + ' <span class="tag" style="background:' + esc(x.r.color) + ';padding:2px 8px">' + esc(x.r.short) + '</span> ' + esc(x.r.long || '') +
+      '<br><span class="muted">' + esc(x.where) + (x.b.plate ? ' · ' + esc(x.b.plate) : '') + '</span>' + delayHtml(x.b).replace('<br>', ' ') + '</b>' +
+      '<small>' + (x.toMe != null ? 'a su paradero<br><span class="eta">' + etaTxt(x.toMe) + '</span>' : '') + '</small></div>').join('') || '<div class="muted">No hay buses de esta ruta en vía ahora mismo.</div>') + '</div>';
+}
+$('routePanel').addEventListener('click', e => {
+  const r = e.target.closest('[data-bus]'); if (!r) return;
+  const b = buses.find(x => (x.id || x.plate) === r.dataset.bus); if (!b) return;
+  setSheet(false); centerOn(predict(b), Math.max(map.getZoom(), 16));
+  setTimeout(() => { const it = live.find(x => x.id === r.dataset.bus); if (it) it.m.openPopup(); }, 300);
+});
 
 // ---------- Precisión: buses pegados a su ruta ----------
 const isTroncal = rid => ['1', '6'].includes((routes[rid] || [])[3]);
