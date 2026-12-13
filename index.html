@@ -48,12 +48,19 @@ dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);bord
 dialog input{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:10px;font-size:16px;margin:6px 0}
 dialog button{background:var(--acc);border:0;color:#fff;border-radius:10px;padding:10px 16px;font-size:15px;margin-top:8px}
 dialog button.sec{background:var(--line)}
+.bus svg{display:block;filter:drop-shadow(0 1px 1px #000)}
+#alertBtn{display:none;width:auto;border-radius:22px;padding:0 12px;font-size:15px;font-weight:700;background:#3d2a00;border-color:var(--warn);color:#ffd27a}
+#alertDlg{max-height:80vh;overflow:auto}
+.al{border-top:1px solid var(--line);padding:10px 0}
+.al b{display:block;margin-bottom:4px}
+.al .muted{white-space:pre-line}
 </style>
 </head>
 <body>
 <div id="map"></div>
 <div class="top">
   <div class="chip"><i class="dot" id="dot"></i><span id="status">Cargando…</span></div>
+  <button class="btn" id="alertBtn" title="Alertas del servicio">⚠ 0</button>
   <button class="btn" id="cfg" title="Ajustes">⚙</button>
 </div>
 <div class="side">
@@ -71,6 +78,12 @@ dialog button.sec{background:var(--line)}
   <h3>Paraderos cerca de usted</h3>
   <div class="list" id="near"><div class="muted">Buscando su ubicación…</div></div>
 </div>
+
+<dialog id="alertDlg">
+  <b>⚠ Alertas de TransMilenio</b>
+  <div id="alertList"></div>
+  <div><button class="sec" id="alertClose">Cerrar</button></div>
+</dialog>
 
 <dialog id="dlg">
   <b>Ajustes</b>
@@ -228,9 +241,82 @@ async function getFeed(){
   throw new Error(fails.join(' · '));
 }
 
+// ---------- Alertas del servicio ----------
+const ALERTS = 'https://gtfs.transmilenio.gov.co/alerts.pb';
+function tstr(b, r){ let t = ''; readMsg(b, r[0], r[1], (f, w, v) => { if (f === 1 && w === 2 && !t) readMsg(b, v[0], v[1], (f2, w2, v2) => { if (f2 === 1 && w2 === 2 && !t) t = str(b, v2); }); }); return t; }
+function decodeAlerts(b){
+  const out = [];
+  readMsg(b, 0, b.length, (f, w, v) => {
+    if (f !== 2 || w !== 2) return;
+    readMsg(b, v[0], v[1], (f2, w2, v2) => {
+      if (f2 !== 5 || w2 !== 2) return;
+      const a = {routes: [], stops: [], start: 0, end: 0};
+      readMsg(b, v2[0], v2[1], (f3, w3, v3) => {
+        if (f3 === 1 && w3 === 2) readMsg(b, v3[0], v3[1], (f4, w4, v4) => { if (f4 === 1) a.start = v4; if (f4 === 2) a.end = v4; });
+        if (f3 === 5 && w3 === 2) readMsg(b, v3[0], v3[1], (f4, w4, v4) => { if (f4 === 2 && w4 === 2) a.routes.push(str(b, v4)); if (f4 === 5 && w4 === 2) a.stops.push(str(b, v4)); });
+        if (f3 === 10 && w3 === 2) a.title = tstr(b, v3);
+        if (f3 === 11 && w3 === 2) a.text = tstr(b, v3);
+      });
+      const now = Date.now() / 1000;
+      if ((a.title || a.text) && (!a.end || a.end > now) && (!a.start || a.start < now + 6 * 3600)) out.push(a);
+    });
+  });
+  return out;
+}
+let alerts = [];
+async function loadAlerts(){
+  for (const s of sources()){
+    try {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 15000);
+      const r = await fetch(s.url(ALERTS + '?t=' + Date.now()), {signal: ctl.signal, cache: 'no-store'}); clearTimeout(t);
+      if (!r.ok) continue;
+      const seen = {};
+      alerts = decodeAlerts(await ungzip(await r.arrayBuffer())).filter(a => { const k = (a.title || '') + '|' + (a.text || ''); if (seen[k]) return false; return seen[k] = 1; });
+      showAlertBtn(); return;
+    } catch(e){}
+  }
+}
+function showAlertBtn(){
+  const rel = filter ? alerts.filter(a => a.routes.some(r => filter.includes(r))) : [];
+  $('alertBtn').style.display = alerts.length ? 'grid' : 'none';
+  $('alertBtn').textContent = '⚠ ' + (rel.length ? rel.length + ' de tu ruta' : alerts.length);
+}
+function alertHtml(a){
+  const rs = [...new Set(a.routes.map(r => routeInfo(r).short))].slice(0, 12);
+  const when = a.end ? 'Hasta ' + new Date(a.end * 1000).toLocaleString('es-CO', {weekday: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : '';
+  return '<div class="al"><b>' + esc(a.title || 'Novedad') + '</b>' + (a.text && a.text !== a.title ? '<div class="muted">' + esc(a.text) + '</div>' : '') +
+    (rs.length ? '<div class="tags" style="margin-top:6px">' + rs.map(x => '<span class="tag" style="background:#30363d;padding:2px 8px">' + esc(x) + '</span>').join('') + '</div>' : '') +
+    (when ? '<div class="muted" style="margin-top:4px">' + when + '</div>' : '') + '</div>';
+}
+$('alertBtn').addEventListener('click', () => {
+  const rel = filter ? alerts.filter(a => a.routes.some(r => filter.includes(r))) : [];
+  const rest = alerts.filter(a => !rel.includes(a));
+  $('alertList').innerHTML = (rel.length ? '<h3>De la ruta que está viendo</h3>' + rel.map(alertHtml).join('') + '<h3>Otras alertas</h3>' : '') + (rest.map(alertHtml).join('') || '<p class="muted">No hay más alertas.</p>');
+  $('alertDlg').showModal();
+});
+$('alertClose').addEventListener('click', () => $('alertDlg').close());
+
 // ---------- Estado ----------
 let buses = [], feedTs = 0, filter = null, me = null, lastErr = '';
-const prev = {};
+// Rumbo de cada bus: se calcula con su posición anterior (TransMilenio no lo manda)
+let track = {};
+try { track = JSON.parse(localStorage.getItem('busTrack') || '{}'); } catch(e){}
+function bearing(a, b, c, d){ const r = Math.PI / 180, y = Math.sin((d - b) * r) * Math.cos(c * r), x = Math.cos(a * r) * Math.sin(c * r) - Math.sin(a * r) * Math.cos(c * r) * Math.cos((d - b) * r); return (Math.atan2(y, x) / r + 360) % 360; }
+function updateTrack(list){
+  const now = Date.now(), seen = {};
+  for (const b of list){
+    const id = b.id || b.plate; if (!id) continue; seen[id] = 1;
+    const t = track[id];
+    if (!t){ track[id] = [b.lat, b.lon, null, now]; continue; }
+    const moved = dist(t[0], t[1], b.lat, b.lon);
+    if (moved > 25){ t[2] = bearing(t[0], t[1], b.lat, b.lon); t[0] = b.lat; t[1] = b.lon; }
+    t[3] = now;
+    b.head = t[2];
+  }
+  for (const id in track) if (!seen[id] && now - track[id][3] > 3600e3) delete track[id];
+  try { localStorage.setItem('busTrack', JSON.stringify(track)); } catch(e){}
+}
+const ARROW = c => '<svg width="22" height="22" viewBox="0 0 22 22"><path d="M11 1.5 L18.5 19 L11 15 L3.5 19 Z" fill="' + c + '" stroke="#0d1117" stroke-width="1.6" stroke-linejoin="round"/></svg>';
 
 function setStatus(kind, text){ $('dot').className = 'dot ' + kind; $('status').textContent = text; }
 function ago(sec){ if (sec < 60) return 'hace ' + Math.max(0, Math.round(sec)) + ' s'; if (sec < 3600) return 'hace ' + Math.round(sec / 60) + ' min'; return 'hace ' + Math.round(sec / 3600) + ' h'; }
@@ -247,7 +333,7 @@ function tick(){
 async function refresh(){
   try {
     const f = await getFeed();
-    for (const b of buses){ prev[b.id] = [b.lat, b.lon]; }
+    updateTrack(f.buses);
     buses = f.buses; feedTs = f.ts || Date.now() / 1000; lastErr = ''; setTimeout(showNearBuses, 0);
     draw(); tick();
   } catch(e){
@@ -264,6 +350,7 @@ function popupHtml(b){
   const age = b.ts ? ago(Date.now() / 1000 - b.ts) : '';
   return '<b style="font-size:16px">' + esc(r.short) + '</b>' + (r.long ? '<br>' + esc(r.long) : '') +
     (st ? '<br><span class="muted">Última parada: ' + esc(st[1]) + '</span>' : '') +
+    (b.head != null ? '<br><span class="muted">Va hacia el ' + ['norte','nororiente','oriente','suroriente','sur','suroccidente','occidente','noroccidente'][Math.round(b.head / 45) % 8] + '</span>' : '') +
     (b.plate ? '<br><span class="muted">Placa ' + esc(b.plate) + '</span>' : '') +
     (age ? '<br><span class="muted">Reportó ' + age + '</span>' : '');
 }
@@ -277,7 +364,9 @@ function draw(){
   for (const b of list){
     if (!bounds.contains([b.lat, b.lon])) continue;
     const r = routeInfo(b.route);
-    const m = L.circleMarker([b.lat, b.lon], {radius: z >= 15 ? 7 : z >= 13 ? 5 : 3, color: '#0d1117', weight: 1, fillColor: r.color, fillOpacity: 1});
+    const m = (z >= 14 && b.head != null)
+      ? L.marker([b.lat, b.lon], {icon: L.divIcon({className: 'bus', html: '<div style="transform:rotate(' + Math.round(b.head) + 'deg)">' + ARROW(r.color) + '</div>', iconSize: [22, 22], iconAnchor: [11, 11]})})
+      : L.circleMarker([b.lat, b.lon], {radius: z >= 15 ? 7 : z >= 13 ? 5 : 3, color: '#0d1117', weight: 1, fillColor: r.color, fillOpacity: 1});
     m.bindPopup(() => popupHtml(b));
     busLayer.addLayer(m);
     if (showLbl && nl < 300){
@@ -381,14 +470,14 @@ $('results').addEventListener('click', e => {
   const t = e.target.closest('.tag');
   if (t){
     const ids = t.dataset.r.split(',');
-    filter = filter && filter.join() === ids.join() ? null : ids;
+    filter = filter && filter.join() === ids.join() ? null : ids; setTimeout(showAlertBtn, 0);
     const fit = () => { const list = visibleBuses(); if (filter && list.length) map.fitBounds(L.latLngBounds(list.map(b => [b.lat, b.lon])).pad(0.2), {maxZoom: 15}); draw(); tick(); search(); };
     if (googleMode){ setStatus('', 'Buscando buses…'); refresh().then(fit); } else fit();
     return;
   }
   const r = e.target.closest('.row'); if (r) map.setView([+r.dataset.lat, +r.dataset.lon], 17);
 });
-$('clear').addEventListener('click', () => { $('q').value = ''; const had = filter; filter = null; search(); draw(); tick(); if (had && googleMode) refresh(); });
+$('clear').addEventListener('click', () => { $('q').value = ''; const had = filter; filter = null; search(); draw(); tick(); showAlertBtn(); if (had && googleMode) refresh(); });
 
 // ---------- Ajustes ----------
 $('cfg').addEventListener('click', () => {
@@ -408,6 +497,7 @@ dataReady.then(() => { search(); showNear(); });
 setTimeout(() => $('me').click(), 300);
 refresh();
 setInterval(refresh, POLL);
+dataReady.then(loadAlerts); setInterval(loadAlerts, 120000);
 setInterval(tick, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 }
