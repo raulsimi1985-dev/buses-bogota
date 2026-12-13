@@ -140,7 +140,7 @@ applyTheme(); setInterval(applyTheme, 60000);
 
 const FEED = 'https://gtfs.transmilenio.gov.co/positions.pb';
 const POLL = 15000;
-const GOOGLE = ''; // dirección del script de Google (termina en /exec)
+const GOOGLE = 'https://radar.raul-dd4.workers.dev/?tm=1'; // servidor propio: manda solo los buses pedidos (ahorra datos)
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store = {get(k){try{return localStorage.getItem(k)}catch(e){return null}}, set(k,v){try{v?localStorage.setItem(k,v):localStorage.removeItem(k)}catch(e){}}};
@@ -250,19 +250,38 @@ async function tryFetch(s){
 }
 
 const googleUrl = () => { const own = (store.get('proxy') || '').trim(); return own.includes('script.google') ? own : GOOGLE; };
-let googleMode = false;
+let googleMode = false, nearMode = false;
+const NEAR = 0.02; // unos 2 km alrededor de usted
+// Buses de unas rutas (para los tiempos de llegada cuando solo bajamos los cercanos)
+const routeBusCache = {};
+async function routeBuses(rids){
+  if (!googleMode || !rids.length) return buses;
+  const key = rids.slice().sort().join(',');
+  const c = routeBusCache[key];
+  if (c && Date.now() - c.t < 14000) return c.list;
+  try {
+    const r = await fetch(googleUrl() + '&routes=' + enc(key) + '&t=' + Date.now(), {cache: 'no-store'});
+    const d = await r.json();
+    const list = (d.b || []).map(a => ({route: a[0], lat: a[1], lon: a[2], plate: a[3], stop: a[4], ts: a[5], id: a[6] || a[3], trip: a[7] || '', vid: a[8] || ''}));
+    updateTrack(list);
+    for (const b of list) if (pathSync[b.route] && pathSync[b.route].length) matchBus(b, pathSync[b.route]);
+    routeBusCache[key] = {t: Date.now(), list};
+    return list;
+  } catch(e){ return buses; }
+}
 
 async function getGoogle(url){
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 25000);
   try {
     let q;
     if (filter) q = 'routes=' + enc(filter.join(','));
-    else { const b = map.getBounds().pad(0.3); q = 'box=' + [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map(x => x.toFixed(4)).join(','); }
+    else if (me && !userMoved){ nearMode = true; q = 'box=' + [me[0] - NEAR, me[1] - NEAR, me[0] + NEAR, me[1] + NEAR].map(x => x.toFixed(4)).join(','); }
+    else { nearMode = false; const b = map.getBounds().pad(0.2); q = 'box=' + [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map(x => x.toFixed(4)).join(','); }
     const r = await fetch(url + (url.includes('?') ? '&' : '?') + q + '&t=' + Date.now(), {signal: ctl.signal, cache: 'no-store'});
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
     if (!d.total) throw new Error('vacío');
-    return {ts: d.ts, total: d.total, buses: d.b.map(a => ({route: a[0], lat: a[1], lon: a[2], plate: a[3], stop: a[4], ts: a[5], id: a[6] || a[3]}))};
+    return {ts: d.ts, total: d.total, buses: d.b.map(a => ({route: a[0], lat: a[1], lon: a[2], plate: a[3], stop: a[4], ts: a[5], id: a[6] || a[3], trip: a[7] || '', vid: a[8] || ''}))};
   } finally { clearTimeout(t); }
 }
 
@@ -270,7 +289,7 @@ async function getFeed(){
   const g = googleUrl();
   if (g){
     try { const f = await getGoogle(g); working = 'Script de Google'; googleMode = true; return f; }
-    catch(e){ googleMode = false; if (!store.get('proxy') || store.get('proxy').includes('script.google')) { working = null; throw new Error('Script de Google: ' + (e.message || e)); } }
+    catch(e){ googleMode = false; if ((store.get('proxy') || '').includes('script.google')) { working = null; throw new Error('Script de Google: ' + (e.message || e)); } }
   }
   const list = sources();
   if (working){ const s = list.find(x => x.name === working); if (s) try { return await tryFetch(s); } catch(e){} }
@@ -375,7 +394,7 @@ function tick(){
   if (!feedTs){ return; }
   const age = Date.now() / 1000 - feedTs;
   const n = visibleBuses().length;
-  const what = filter ? n + ' buses de ' + routeInfo(filter[0]).short : n.toLocaleString('es-CO') + (googleMode ? ' buses en pantalla' : ' buses');
+  const what = filter ? n + ' buses de ' + routeInfo(filter[0]).short : n.toLocaleString('es-CO') + (googleMode ? (nearMode ? ' buses cerca de usted' : ' buses en esta zona') : ' buses');
   if (age > 300) setStatus('warn', 'TransMilenio no actualiza · ' + ago(age));
   else setStatus('ok', 'En vivo ' + ago(age) + ' · ' + what);
 }
@@ -476,7 +495,7 @@ function drawStops(){
   }
 }
 map.on('moveend zoomend', draw);
-let moveT; map.on('moveend', () => { if (!googleMode || filter) return; clearTimeout(moveT); moveT = setTimeout(refresh, 600); });
+let moveT; map.on('moveend', () => { if (!googleMode || filter || !userMoved) return; clearTimeout(moveT); moveT = setTimeout(refresh, 600); });
 
 // ---------- Centrar teniendo en cuenta la hoja de abajo ----------
 function centerOn(ll, z){
@@ -522,7 +541,7 @@ $('nearBus').addEventListener('click', e => { const r = e.target.closest('.row')
 let watching = false, follow = true, locStart = 0, bestAcc = 9999, userMoved = false;
 map.on('dragstart', () => { userMoved = true; if (followId) { followId = null; updateFollow(); } });
 $('me').addEventListener('click', () => {
-  follow = true; userMoved = false;
+  follow = true; if (userMoved && googleMode){ userMoved = false; setTimeout(refresh, 100); } userMoved = false;
   if (me) centerOn(me, Math.max(map.getZoom(), 16));
   if (watching) return;
   if (!navigator.geolocation){ $('near').innerHTML = '<div class="muted">Este navegador no da la ubicación.</div>'; return; }
@@ -538,6 +557,7 @@ $('me').addEventListener('click', () => {
     if (first){ locStart = Date.now(); bestAcc = 9999; }
     const better = acc < bestAcc * 0.7 && Date.now() - locStart < 40000 && !userMoved;
     if (first || follow || better) centerOn(me, Math.max(map.getZoom(), 16));
+    if (first && googleMode) refresh();
     if (acc < bestAcc) bestAcc = acc;
     follow = false;
     dataReady.then(showNear); showNearBuses();
@@ -790,13 +810,14 @@ const angDiff = (a, b) => { const x = Math.abs(a - b) % 360; return x > 180 ? 36
 async function arrivals(sid, onlyRoutes){
   const st = stopById[sid]; if (!st) return [];
   const rids = (stopRoutes[sid] || []).filter(r => !onlyRoutes || onlyRoutes.includes(r));
+  const pool = await routeBuses(rids);
   const out = [];
   for (const rid of rids){
     const all = await loadPath(rid);
     const ds = all.filter(d => d.p.includes(sid));
     if (!ds.length) continue;
     const troncal = isTroncal(rid);
-    for (const b of buses){
+    for (const b of pool){
       if (b.route !== rid || !alive(b)) continue;
       if (!b.m) matchBus(b, all);
       let best = null;
