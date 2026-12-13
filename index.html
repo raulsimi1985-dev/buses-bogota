@@ -364,7 +364,9 @@ function updateTrack(list){
   for (const id in track) if (!seen[id] && now - track[id][3] > 3600e3) delete track[id];
   try { localStorage.setItem('busTrack', JSON.stringify(track)); } catch(e){}
 }
-const ARROW = c => '<svg width="22" height="22" viewBox="0 0 22 22"><path d="M11 1.5 L18.5 19 L11 15 L3.5 19 Z" fill="' + c + '" stroke="#0d1117" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+const ARROW = (c, e) => '<svg width="24" height="24" viewBox="0 0 22 22"><path d="M11 1.5 L18.5 19 L11 15 L3.5 19 Z" fill="' + c + '" stroke="' + (e || '#0d1117') + '" stroke-width="2.2" stroke-linejoin="round"/></svg>';
+// Confianza del dato: verde = reportó hace poco, amarillo = hace un rato, rojo = hace mucho
+function fresh(b){ const a = b.ts ? Date.now() / 1000 - b.ts : 0; return a < 75 ? ['#2ea043', '🟢', 'dato fresco'] : a < 180 ? ['#d29922', '🟡', 'dato de hace un rato'] : ['#f85149', '🔴', 'dato viejo, puede no estar ahí']; }
 
 function setStatus(kind, text){ $('dot').className = 'dot ' + kind; $('status').textContent = text; }
 function ago(sec){ if (sec < 60) return 'hace ' + Math.max(0, Math.round(sec)) + ' s'; if (sec < 3600) return 'hace ' + Math.round(sec / 60) + ' min'; return 'hace ' + Math.round(sec / 3600) + ' h'; }
@@ -383,7 +385,9 @@ async function refresh(){
     const f = await getFeed();
     updateTrack(f.buses);
     buses = f.buses; feedTs = f.ts || Date.now() / 1000; lastErr = ''; setTimeout(showNearBuses, 0);
-    draw(); tick(); updateFollow(); checkAlarm(); if (openStop) showStop(openStop);
+    for (const b of buses) if (pathSync[b.route] && pathSync[b.route].length) matchBus(b, pathSync[b.route]);
+    buildTraffic(); checkLearned(); draw(); tick(); updateFollow(); checkAlarm(); if (openStop) showStop(openStop);
+    matchVisible();
   } catch(e){
     lastErr = e.message || String(e);
     if (!buses.length) setStatus('bad', 'No se pudo leer TransMilenio · toque ⚙');
@@ -402,7 +406,8 @@ function popupHtml(b){
     (st ? '<br><span class="muted">Última parada: ' + esc(st[1]) + '</span>' : '') +
     (b.head != null ? '<br><span class="muted">Va hacia el ' + ['norte','nororiente','oriente','suroriente','sur','suroccidente','occidente','noroccidente'][Math.round(b.head / 45) % 8] + '</span>' : '') +
     (b.plate ? '<br><span class="muted">Placa ' + esc(b.plate) + '</span>' : '') +
-    (age ? '<br><span class="muted">Reportó ' + age + '</span>' : '') +
+    (age ? '<br><span class="muted">' + fresh(b)[1] + ' Reportó ' + age + ' · ' + fresh(b)[2] + '</span>' : '') +
+    delayHtml(b) +
     ((b.id || b.plate) ? '<br><button class="pbtn" data-follow="' + esc(b.id || b.plate) + '">📍 Seguir este bus</button>' : '');
 }
 
@@ -410,6 +415,11 @@ function popupHtml(b){
 // TransMilenio manda la posición de cada bus más o menos cada minuto.
 // Entre una y otra, la app adelanta el bus según su velocidad y rumbo, y lo desliza suave.
 function predict(b){
+  if (b.m){ // pegado a la ruta: avanza por la línea del recorrido
+    const el = Date.now() / 1000 - (b.vts || 0);
+    const adv = b.speed && el > 0 && el <= 150 ? b.speed * Math.min(el, 45) : 0;
+    return pointAt(b.m.d, Math.min(b.m.along + adv, b.m.d.c[b.m.d.c.length - 1]));
+  }
   if (!b.speed || b.head == null || !b.vts) return [b.lat, b.lon];
   const el = Date.now() / 1000 - b.vts;
   if (el <= 0 || el > 150) return [b.lat, b.lon];
@@ -439,9 +449,10 @@ function draw(){
     const r = routeInfo(b.route), id = b.id || b.plate;
     const tg = predict(b), old = id && shown[id];
     const cur = old && dist(old[0], old[1], tg[0], tg[1]) < 1500 ? old.slice() : tg.slice();
-    const m = (z >= 14 && b.head != null)
-      ? L.marker(cur, {icon: L.divIcon({className: 'bus', html: '<div style="transform:rotate(' + Math.round(b.head) + 'deg)">' + ARROW(r.color) + '</div>', iconSize: [22, 22], iconAnchor: [11, 11]})})
-      : L.circleMarker(cur, {radius: z >= 15 ? 7 : z >= 13 ? 5 : 3, color: '#0d1117', weight: 1, fillColor: r.color, fillOpacity: 1});
+    const hd = headingOf(b);
+    const m = (z >= 14 && hd != null)
+      ? L.marker(cur, {icon: L.divIcon({className: 'bus', html: '<div style="transform:rotate(' + Math.round(hd) + 'deg)">' + ARROW(r.color, fresh(b)[0]) + '</div>', iconSize: [24, 24], iconAnchor: [12, 12]})})
+      : L.circleMarker(cur, {radius: z >= 15 ? 7 : z >= 13 ? 5 : 3, color: z >= 15 ? fresh(b)[0] : '#0d1117', weight: z >= 15 ? 2.5 : 1, fillColor: r.color, fillOpacity: 1});
     m.bindPopup(() => popupHtml(b));
     if (showLbl && nl < 300){ nl++; m.bindTooltip(esc(r.short), {permanent: true, direction: 'top', offset: [0, -8], className: 'lbl', interactive: false}); }
     busLayer.addLayer(m);
@@ -582,7 +593,9 @@ $('clear').addEventListener('click', () => { $('q').value = ''; const had = filt
 // ---------- Ajustes ----------
 $('cfg').addEventListener('click', () => {
   $('proxy').value = store.get('proxy') || '';
-  $('src').textContent = working ? 'Leyendo datos por: ' + working + '.' : 'No se pudo leer TransMilenio. ' + (lastErr ? 'Detalle: ' + lastErr : '');
+  $('src').textContent = (working ? 'Leyendo datos por: ' + working + '.' : 'No se pudo leer TransMilenio. ' + (lastErr ? 'Detalle: ' + lastErr : '')) +
+    ' · Aprendizaje: ' + ((learn.nT || 0) + (learn.nZ || 0)) + ' llegadas comparadas (ajuste troncales ×' + learnK(true).toFixed(2) + ', zonales ×' + learnK(false).toFixed(2) + ').' +
+    ' · Colores del borde: 🟢 dato fresco, 🟡 de hace un rato, 🔴 viejo.';
   $('dlg').showModal();
 });
 $('close').addEventListener('click', () => $('dlg').close());
@@ -594,9 +607,9 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--sheet', $
 // ---------- Recorridos y paraderos por ruta ----------
 let stopRoutes = {};
 fetch('data/stop_routes.json').then(r => r.ok ? r.json() : {}).then(j => { stopRoutes = j; }).catch(() => {});
-const pathCache = {};
+const pathCache = {}, pathSync = {};
 function loadPath(rid){
-  if (!(rid in pathCache)) pathCache[rid] = fetch('data/r/' + String(rid).replace(/[^\w-]/g, '') + '.json').then(r => r.ok ? r.json() : []).then(ds => ds.map(prepPath)).catch(() => []);
+  if (!(rid in pathCache)) pathCache[rid] = fetch('data/r/' + String(rid).replace(/[^\w-]/g, '') + '.json').then(r => r.ok ? r.json() : []).then(ds => (pathSync[rid] = ds.map(prepPath))).catch(() => []);
   return pathCache[rid];
 }
 function prepPath(d){ const c = [0]; for (let i = 1; i < d.s.length; i++) c.push(c[i - 1] + dist(d.s[i - 1][0], d.s[i - 1][1], d.s[i][0], d.s[i][1])); d.c = c; return d; }
@@ -631,6 +644,146 @@ async function drawRoute(){
   }
 }
 
+// ---------- Precisión: buses pegados a su ruta ----------
+const isTroncal = rid => ['1', '6'].includes((routes[rid] || [])[3]);
+function pointAt(d, a){
+  const c = d.c; let lo = 1, hi = c.length - 1;
+  if (a <= 0) return d.s[0].slice();
+  while (lo < hi){ const m = (lo + hi) >> 1; if (c[m] < a) lo = m + 1; else hi = m; }
+  const t = (a - c[lo - 1]) / ((c[lo] - c[lo - 1]) || 1);
+  const A = d.s[lo - 1], B = d.s[lo];
+  return [A[0] + (B[0] - A[0]) * Math.min(1, t), A[1] + (B[1] - A[1]) * Math.min(1, t)];
+}
+function headingOf(b){
+  if (b.m){ const d = b.m.d, a = projAlong(b); let i = 1; while (i < d.c.length - 1 && d.c[i] < a) i++; return segBearing(d, i); }
+  return b.head;
+}
+function projAlong(b){
+  const el = Date.now() / 1000 - (b.vts || 0);
+  return b.m.along + (b.speed && el > 0 && el <= 150 ? b.speed * Math.min(el, 45) : 0);
+}
+// Escoge en qué sentido de la ruta va el bus y dónde está sobre la línea
+function matchBus(b, ds){
+  const id = b.id || b.plate, prevI = id && track[id] ? track[id][6] : null;
+  let best = null;
+  ds.forEach((d, i) => {
+    const p = project(d, b.lat, b.lon);
+    if (p.off > 80) return;
+    let score = p.off;
+    if (b.head != null) score += angDiff(b.head, segBearing(d, p.seg)) > 90 ? 1000 : 0;
+    if (prevI === i) score -= 30;
+    if (!best || score < best.score) best = {score, d, along: p.along, i};
+  });
+  if (best && best.score < 900){ b.m = {d: best.d, along: best.along}; if (id && track[id]) track[id][6] = best.i; }
+}
+let matching = false;
+async function matchVisible(){
+  if (matching || map.getZoom() < 13) return;
+  matching = true;
+  try {
+    const bd = map.getBounds().pad(0.3), list = visibleBuses().filter(b => bd.contains([b.lat, b.lon]));
+    if (list.length > 1500) return;
+    const rids = [...new Set(list.map(b => b.route))];
+    const paths = {};
+    await Promise.all(rids.map(async r => { paths[r] = await loadPath(r); }));
+    for (const b of list) if (!b.m && paths[b.route] && paths[b.route].length) matchBus(b, paths[b.route]);
+  } finally { matching = false; }
+}
+map.on('moveend', () => setTimeout(matchVisible, 300));
+
+// ---------- Precisión: velocidad real de las calles (trancón) ----------
+let traffic = new Map();
+const cellKey = (lat, lon, t) => (t ? 'T' : 'Z') + Math.round(lat / 0.003) + ',' + Math.round(lon / 0.003);
+function buildTraffic(){
+  const m = new Map(), now = Date.now() / 1000;
+  for (const b of buses){
+    if (b.speed == null || !b.vts || now - b.vts > 240) continue;
+    const id = b.id || b.plate, t = id && track[id];
+    if (!t || t[2] == null) continue; // todavía no sabemos cómo se mueve
+    const k = cellKey(b.lat, b.lon, isTroncal(b.route));
+    const c = m.get(k) || [0, 0]; c[0] += b.speed; c[1]++; m.set(k, c);
+  }
+  traffic = m;
+}
+function travelMin(d, from, to, troncal, ownSpeed){
+  const base = troncal ? 6.5 : 4.2; // m/s promedio con paradas y semáforos
+  let sec = 0;
+  for (let a = from; a < to; a += 200){
+    const step = Math.min(200, to - a), pt = pointAt(d, a + step / 2);
+    const c = traffic.get(cellKey(pt[0], pt[1], troncal));
+    let v = c && c[1] >= 2 ? 0.7 * Math.max(1.2, Math.min(15, c[0] / c[1])) + 0.3 * base : base;
+    if (a - from < 500 && ownSpeed != null && ownSpeed > 0.5) v = (v + Math.min(15, ownSpeed)) / 2;
+    sec += step / v;
+  }
+  return sec / 60;
+}
+
+// ---------- Precisión: la app aprende de sus errores ----------
+let learn = {T: 1, Z: 1, nT: 0, nZ: 0};
+try { Object.assign(learn, JSON.parse(localStorage.getItem('busLearn') || '{}')); } catch(e){}
+const learnK = t => Math.max(0.6, Math.min(1.8, learn[t ? 'T' : 'Z'] || 1));
+const pending = {};
+function notePrediction(x, sid){
+  const id = x.b.id || x.b.plate; if (!id) return;
+  const k = id + '|' + sid;
+  if (pending[k] || x.min < 2 || x.min > 30) return;
+  pending[k] = {t0: Date.now(), min: x.min / learnK(isTroncal(x.rid)), sid, id, t: isTroncal(x.rid)};
+}
+function checkLearned(){
+  const now = Date.now();
+  for (const k in pending){
+    const p = pending[k], st = stopById[p.sid], b = buses.find(x => (x.id || x.plate) === p.id);
+    const mins = (now - p.t0) / 60000;
+    if (!b || !st || mins > p.min * 3 + 10){ delete pending[k]; continue; }
+    if (b.stop === p.sid || dist(b.lat, b.lon, st[2], st[3]) < 60){
+      const ratio = mins / p.min;
+      if (ratio > 0.4 && ratio < 2.5){ const key = p.t ? 'T' : 'Z'; learn[key] = 0.85 * (learn[key] || 1) + 0.15 * ratio; learn['n' + key] = (learn['n' + key] || 0) + 1; try { localStorage.setItem('busLearn', JSON.stringify(learn)); } catch(e){} }
+      delete pending[k];
+    }
+  }
+}
+
+// ---------- Precisión: retrasos y viajes cancelados (TransMilenio) ----------
+const TRIPS = 'https://gtfs.transmilenio.gov.co/tripupdates.pb';
+let tripDelay = {}, vehDelay = {}, canceled = {};
+const sint = v => v > 2147483647 ? v - 18446744073709551616 : v;
+function decodeTrips(b){
+  const td = {}, vd = {}, cx = {};
+  readMsg(b, 0, b.length, (f, w, v) => {
+    if (f !== 2 || w !== 2) return;
+    readMsg(b, v[0], v[1], (f2, w2, v2) => {
+      if (f2 !== 3 || w2 !== 2) return;
+      const u = {delay: null};
+      readMsg(b, v2[0], v2[1], (f3, w3, v3) => {
+        if (f3 === 1 && w3 === 2) readMsg(b, v3[0], v3[1], (f4, w4, v4) => { if (f4 === 1 && w4 === 2) u.trip = str(b, v4); if (f4 === 5 && w4 === 2) u.route = str(b, v4); if (f4 === 4 && w4 === 0) u.rel = v4; });
+        if (f3 === 3 && w3 === 2) readMsg(b, v3[0], v3[1], (f4, w4, v4) => { if (f4 === 1 && w4 === 2) u.veh = str(b, v4); });
+        if (f3 === 5 && w3 === 0) u.delay = sint(v3);
+        if (f3 === 2 && w3 === 2 && u.delay == null) readMsg(b, v3[0], v3[1], (f4, w4, v4) => { if ((f4 === 2 || f4 === 3) && w4 === 2 && u.delay == null) readMsg(b, v4[0], v4[1], (f5, w5, v5) => { if (f5 === 1 && w5 === 0) u.delay = sint(v5); }); });
+      });
+      if (u.rel === 3){ if (u.route) cx[u.route] = (cx[u.route] || 0) + 1; return; }
+      if (u.delay != null){ if (u.trip) td[u.trip] = u.delay; if (u.veh) vd[u.veh] = u.delay; }
+    });
+  });
+  return {td, vd, cx};
+}
+async function loadTrips(){
+  if (document.hidden) return;
+  for (const s of sources()){
+    try {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 25000);
+      const r = await fetch(s.url(TRIPS + '?t=' + Date.now()), {signal: ctl.signal, cache: 'no-store'}); clearTimeout(t);
+      if (!r.ok) continue;
+      const x = decodeTrips(await ungzip(await r.arrayBuffer()));
+      tripDelay = x.td; vehDelay = x.vd; canceled = x.cx; return;
+    } catch(e){}
+  }
+}
+function busDelay(b){ const v = (b.trip && tripDelay[b.trip]) ?? (b.vid && vehDelay[b.vid]) ?? (b.id && vehDelay[b.id]); return v == null ? null : v; }
+function delayHtml(b){
+  const d = busDelay(b); if (d == null || Math.abs(d) < 120) return '';
+  return '<br><span style="color:' + (d > 0 ? 'var(--warn)' : 'var(--acc)') + ';font-weight:700">' + (d > 0 ? '⏰ Va ' + Math.round(d / 60) + ' min retrasado' : '⚡ Va ' + Math.round(-d / 60) + ' min adelantado') + '</span>';
+}
+
 // ---------- Tiempo de llegada a un paradero ----------
 const segBearing = (d, i) => bearing(d.s[i - 1][0], d.s[i - 1][1], d.s[i][0], d.s[i][1]);
 const angDiff = (a, b) => { const x = Math.abs(a - b) % 360; return x > 180 ? 360 - x : x; };
@@ -639,27 +792,38 @@ async function arrivals(sid, onlyRoutes){
   const rids = (stopRoutes[sid] || []).filter(r => !onlyRoutes || onlyRoutes.includes(r));
   const out = [];
   for (const rid of rids){
-    const ds = (await loadPath(rid)).filter(d => d.p.includes(sid));
+    const all = await loadPath(rid);
+    const ds = all.filter(d => d.p.includes(sid));
     if (!ds.length) continue;
-    const troncal = ['1', '6'].includes((routes[rid] || [])[3]);
+    const troncal = isTroncal(rid);
     for (const b of buses){
       if (b.route !== rid || !alive(b)) continue;
-      const pos = predict(b);
+      if (!b.m) matchBus(b, all);
       let best = null;
       for (const d of ds){
-        const sp = project(d, st[2], st[3]), bp = project(d, pos[0], pos[1]);
-        if (sp.off > 300 || bp.off > 250 || bp.along > sp.along + 20) continue;
-        if (b.head != null && angDiff(b.head, segBearing(d, bp.seg)) > 100) continue;
-        const left = Math.max(0, sp.along - bp.along);
-        if (!best || left < best) best = left;
+        const sp = project(d, st[2], st[3]);
+        if (sp.off > 300) continue;
+        let ba;
+        if (b.m && b.m.d === d) ba = projAlong(b);
+        else {
+          if (b.m) continue; // el bus va en el otro sentido
+          const pos = predict(b), bp = project(d, pos[0], pos[1]);
+          if (bp.off > 250) continue;
+          if (b.head != null && angDiff(b.head, segBearing(d, bp.seg)) > 100) continue;
+          ba = bp.along;
+        }
+        if (ba > sp.along + 20) continue;
+        const left = Math.max(0, sp.along - ba);
+        if (!best || left < best.left) best = {left, d, from: ba, to: sp.along};
       }
-      if (best == null || best > 25000) continue;
-      const base = troncal ? 6.5 : 4.2; // m/s promedio con paradas y semáforos
-      const v = b.speed > 2 ? (b.speed + base) / 2 : base;
-      out.push({b, rid, left: best, min: best / v / 60});
+      if (!best || best.left > 25000) continue;
+      const min = travelMin(best.d, best.from, best.to, troncal, b.speed) * learnK(troncal);
+      out.push({b, rid, left: best.left, min});
     }
   }
-  return out.sort((a, b) => a.min - b.min);
+  const res = out.sort((a, b) => a.min - b.min);
+  for (const x of res) notePrediction(x, sid);
+  return res;
 }
 const etaTxt = m => m < 1 ? 'llegando' : m < 60 ? Math.round(m) + ' min' : Math.floor(m / 60) + ' h ' + Math.round(m % 60) + ' min';
 const kmTxt = d => d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1) + ' km';
@@ -675,13 +839,16 @@ async function showStop(sid){
   const groups = {};
   for (const r of rids) (groups[routeInfo(r).short] ||= []).push(r);
   $('stopRoutes').innerHTML = Object.keys(groups).sort().map(n => '<button class="tag" style="background:' + esc(routeInfo(groups[n][0]).color) + '" data-route="' + esc(groups[n].join(',')) + '">' + esc(n) + '</button>').join('') || '<span class="muted">' + (Object.keys(stopRoutes).length ? 'No hay rutas registradas en este paradero.' : 'Las rutas por paradero se están preparando; intente más tarde.') + '</span>';
+  const cxl = Object.keys(groups).filter(n => groups[n].some(r => canceled[r])).map(n => n + ' (' + groups[n].reduce((a, r) => a + (canceled[r] || 0), 0) + ')');
+  $('stopCode').textContent = (st[4] ? 'Código ' + st[4] : '') + (cxl.length ? (st[4] ? ' · ' : '') + '⚠ Viajes cancelados hoy: ' + cxl.join(', ') : '');
   $('stopEta').innerHTML = '<div class="muted">Calculando…</div>';
   const list = await arrivals(sid);
   if (openStop !== sid) return;
   const seenR = {};
   const rows = list.filter(x => { const k = routeInfo(x.rid).short; seenR[k] = (seenR[k] || 0) + 1; return seenR[k] <= 2; }).slice(0, 10);
   $('stopEta').innerHTML = rows.length ? rows.map(x => { const r = routeInfo(x.rid);
-    return '<div class="row" data-lat="' + x.b.lat + '" data-lon="' + x.b.lon + '"><b><span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> <span class="muted">' + kmTxt(x.left) + '</span></b>' +
+    const dl = busDelay(x.b), dtx = dl != null && Math.abs(dl) >= 120 ? ' <span style="color:' + (dl > 0 ? 'var(--warn)' : 'var(--acc)') + '">' + (dl > 0 ? '+' : '−') + Math.round(Math.abs(dl) / 60) + ' min</span>' : '';
+    return '<div class="row" data-lat="' + x.b.lat + '" data-lon="' + x.b.lon + '"><b>' + fresh(x.b)[1] + ' <span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> <span class="muted">' + kmTxt(x.left) + '</span>' + dtx + '</b>' +
       '<span><span class="eta">' + etaTxt(x.min) + '</span> <button class="mini" data-alarm="' + esc(sid) + '|' + esc(r.short) + '">🔔</button></span></div>'; }).join('')
     : '<div class="muted">No veo buses acercándose a este paradero ahora mismo.</div>';
 }
@@ -773,6 +940,7 @@ setTimeout(() => $('me').click(), 300);
 refresh();
 setInterval(refresh, POLL);
 dataReady.then(loadAlerts); setInterval(loadAlerts, 120000);
+setTimeout(loadTrips, 8000); setInterval(loadTrips, 300000);
 setInterval(tick, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 }
