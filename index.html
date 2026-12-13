@@ -344,8 +344,12 @@ $('me').addEventListener('click', () => {
     dataReady.then(showNear); showNearBuses();
   }, err => {
     watching = false;
-    $('near').innerHTML = $('nearBus').innerHTML = '<div class="muted">No dio permiso de ubicación. Actívelo en el navegador y vuelva a tocar ◎.</div>';
-  }, {enableHighAccuracy: true, maximumAge: 10000});
+    const why = err.code === 1 ? 'El navegador no tiene permiso de ubicación. Toque el candado o ⓘ junto a la dirección → Permisos → Ubicación → Permitir, y vuelva a tocar ◎.'
+      : err.code === 2 ? 'El GPS del celular parece apagado. Prenda la Ubicación en los ajustes rápidos y vuelva a tocar ◎.'
+      : 'El GPS no respondió a tiempo. Salga a un lugar más despejado y vuelva a tocar ◎.';
+    $('near').innerHTML = $('nearBus').innerHTML = '<div class="muted">' + why + '</div>';
+    setStatus('bad', 'Sin ubicación: ' + (err.code === 1 ? 'sin permiso' : err.code === 2 ? 'GPS apagado' : 'GPS lento'));
+  }, {enableHighAccuracy: true, maximumAge: 10000, timeout: 20000});
 });
 
 // ---------- Búsqueda ----------
