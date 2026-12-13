@@ -70,6 +70,14 @@ dialog button.sec{background:var(--line)}
 #favs{display:flex;gap:6px;overflow-x:auto;margin-bottom:8px}#favs:empty{display:none}
 .fav{flex:none;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px 10px;font-size:13px;cursor:pointer;max-width:70vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
 .fav b{font-size:14px}
+.btn.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+#tripDlg{max-height:85vh;overflow:auto}
+.trip{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:8px;cursor:pointer;display:flex;flex-direction:column;gap:4px}
+body.big{font-size:19px}
+body.big .chip{font-size:17px}body.big .btn{width:54px;height:54px;font-size:24px}
+body.big .search input{font-size:19px;padding:14px}body.big .row b{font-size:18px}body.big .row small{font-size:16px}
+body.big .tag{font-size:17px;padding:8px 12px}body.big .bar{font-size:17px}body.big h3{font-size:15px}
+body.big .lbl{font-size:14px}body.big .leaflet-popup-content{font-size:17px}body.big .pbtn{font-size:17px;padding:10px 14px}
 .mini{background:var(--line);border:0;color:var(--ink);border-radius:8px;padding:4px 8px;font-size:13px;cursor:pointer}
 #alertBtn{display:none;width:auto;border-radius:22px;padding:0 12px;font-size:15px;font-weight:700;background:#3d2a00;border-color:var(--warn);color:#ffd27a}
 #alertDlg{max-height:80vh;overflow:auto}
@@ -87,20 +95,23 @@ dialog button.sec{background:var(--line)}
 </div>
 <div id="bars">
   <div class="bar alarm" id="alarmBar"><span id="alarmTxt"></span><button id="alarmOff">✕</button></div>
+  <div class="bar" id="tripBar"><span id="tripTxt"></span><button id="tripOff">✕</button></div>
   <div class="bar" id="destBar"><span id="destTxt"></span><button id="destOff">✕</button></div>
   <div class="bar" id="followBar"><span id="followTxt"></span><button id="followOff">Dejar de seguir</button></div>
 </div>
 <div class="side">
+  <button class="btn" id="trafficBtn" title="Mapa del trancón">🚦</button>
   <button class="btn" id="me" title="Mi ubicación">◎</button>
 </div>
 <div class="sheet min" id="sheet">
   <div class="grab" id="grab"><span id="grabTxt">▲ Ver buses y paraderos cerca</span></div>
   <div id="favs"></div>
   <div class="search">
-    <input id="q" placeholder="Ruta (B12, 19-7) o paradero" autocomplete="off">
+    <input id="q" placeholder="Ruta, paradero o dirección (B12, Calle 80…)" autocomplete="off">
     <button id="clear">✕</button>
   </div>
   <div id="results"></div>
+  <div id="placeRes"></div>
   <div id="routePanel"></div>
   <div class="extra">
   <h3>Buses cerca de usted</h3>
@@ -120,10 +131,15 @@ dialog button.sec{background:var(--line)}
     <button class="pbtn" id="destBtn">🛎 Avisarme al bajarme aquí</button>
     <button class="pbtn" id="goBtn">🧭 ¿Cómo llego aquí?</button>
   </div>
-  <div id="goRes"></div>
   <h3>Rutas que paran aquí (toque una para verla)</h3>
   <div class="tags" id="stopRoutes"></div>
   <div><button class="sec" id="stopClose">Cerrar</button></div>
+</dialog>
+
+<dialog id="tripDlg">
+  <b id="tripTitle" style="font-size:17px"></b>
+  <div id="tripRes"></div>
+  <div><button class="sec" id="tripClose">Cerrar</button></div>
 </dialog>
 
 <dialog id="alertDlg">
@@ -135,6 +151,7 @@ dialog button.sec{background:var(--line)}
 <dialog id="dlg">
   <b>Ajustes</b>
   <p class="muted" id="src"></p>
+  <label style="display:flex;gap:10px;align-items:center;margin:8px 0 14px;font-size:16px"><input type="checkbox" id="bigChk" style="width:22px;height:22px;margin:0"> 🔠 Letra grande</label>
   <label class="muted">Dirección del intermediario (opcional)</label>
   <input id="proxy" placeholder="https://mi-intermediario.workers.dev">
   <div><button id="save">Guardar</button> <button class="sec" id="close">Cerrar</button></div>
@@ -442,7 +459,7 @@ async function refresh(){
     buses = f.buses; feedTs = f.ts || Date.now() / 1000; lastErr = ''; setTimeout(showNearBuses, 0);
     for (const b of buses) if (pathSync[b.route] && pathSync[b.route].length) matchBus(b, pathSync[b.route]);
     buildTraffic(); checkLearned(); draw(); tick(); updateFollow(); checkAlarm(); if (openStop) showStop(openStop);
-    matchVisible(); checkDest(); if (filter) renderRoutePanel(); if (favs.length) updateFavs();
+    matchVisible(); drawTraffic(); checkDest(); if (filter) renderRoutePanel(); if (favs.length) updateFavs();
   } catch(e){
     lastErr = e.message || String(e);
     if (!buses.length) setStatus('bad', 'No se pudo leer TransMilenio · toque ⚙');
@@ -637,20 +654,21 @@ function search(){
   if (!html) html = '<div class="muted" style="margin-top:10px">' + (Object.keys(routes).length ? 'No encontré esa ruta o paradero.' : 'Las rutas todavía se están descargando; intente en unos minutos.') + '</div>';
   $('results').innerHTML = html;
 }
-$('q').addEventListener('input', search);
+$('q').addEventListener('input', () => { search(); searchPlaces($('q').value); if (!$('q').value.trim()) renderRecents(); });
 $('q').addEventListener('focus', () => setSheet(true));
 $('results').addEventListener('click', e => {
   const t = e.target.closest('.tag');
   if (t){
     const ids = t.dataset.r.split(',');
     filter = filter && filter.join() === ids.join() ? null : ids; setTimeout(showAlertBtn, 0);
+    if (filter) addRecent({t: 'r', label: routeInfo(ids[0]).short, ids});
     const fit = () => { draw(); tick(); search(); renderRoutePanel(); if ($('q') === document.activeElement) $('q').blur(); };
     if (googleMode){ setStatus('', 'Buscando buses…'); refresh().then(fit); } else fit();
     return;
   }
   const r = e.target.closest('.row'); if (r){ setSheet(false); centerOn([+r.dataset.lat, +r.dataset.lon], 17); }
 });
-$('clear').addEventListener('click', () => { $('q').value = ''; const had = filter; filter = null; search(); draw(); tick(); showAlertBtn(); if (had && googleMode) refresh(); });
+$('clear').addEventListener('click', () => { $('q').value = ''; $('placeRes').innerHTML = ''; const had = filter; filter = null; search(); draw(); tick(); showAlertBtn(); if (had && googleMode) refresh(); });
 
 // ---------- Ajustes ----------
 $('cfg').addEventListener('click', () => {
@@ -962,8 +980,7 @@ const kmTxt = d => d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1) + ' k
 let openStop = null;
 async function showStop(sid){
   const st = stopById[sid]; if (!st) return;
-  if (openStop !== sid) $('goRes').innerHTML = '';
-  openStop = sid; favLabel();
+  openStop = sid; favLabel(); addRecent({t: 's', label: st[1], sid, lat: st[2], lon: st[3]});
   $('stopName').textContent = st[1];
   $('stopCode').textContent = st[4] ? 'Código ' + st[4] : '';
   if (!$('stopDlg').open) $('stopDlg').showModal();
@@ -1126,34 +1143,6 @@ function checkDest(){
   }
 }
 
-// ---------- 🧭 ¿Cómo llego? (rutas directas desde un paradero cerca de usted) ----------
-$('goBtn').addEventListener('click', async () => {
-  const sid = openStop, st = stopById[sid]; if (!st) return;
-  if (!me){ $('goRes').innerHTML = '<div class="muted">Necesito su ubicación: toque ◎ y vuelva a intentar.</div>'; return; }
-  $('goRes').innerHTML = '<div class="muted">Buscando rutas…</div>';
-  const destR = stopRoutes[sid] || [];
-  const near = stops.map(s => [dist(me[0], me[1], s[2], s[3]), s]).filter(x => x[0] < 800).sort((a, b) => a[0] - b[0]).slice(0, 40);
-  const opts = {};
-  for (const rid of destR){
-    const ds = await loadPath(rid);
-    for (const d of ds){
-      const iDest = d.p.indexOf(sid); if (iDest < 0) continue;
-      for (const [walk, o] of near){
-        const iO = d.p.indexOf(o[0]);
-        if (iO < 0 || iO >= iDest) continue;
-        const k = routeInfo(rid).short;
-        if (!opts[k] || walk < opts[k].walk) opts[k] = {rid, walk, o, stopsN: iDest - iO};
-        break;
-      }
-    }
-  }
-  const list = Object.values(opts).sort((a, b) => a.walk - b.walk).slice(0, 6);
-  if (!list.length){ $('goRes').innerHTML = '<div class="muted">No encontré una ruta directa desde un paradero a menos de 800 m de usted. Puede que toque hacer trasbordo.</div>'; return; }
-  for (const x of list){ const a = await arrivals(x.o[0], [x.rid]); x.next = a[0]; }
-  $('goRes').innerHTML = '<h3>Rutas directas</h3><div class="list">' + list.map(x => { const r = routeInfo(x.rid);
-    return '<div class="row" data-stop="' + esc(x.o[0]) + '" data-lat="' + x.o[2] + '" data-lon="' + x.o[3] + '"><b><span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> desde ' + esc(x.o[1]) + '<br><span class="muted">🚶 ' + kmTxt(x.walk) + ' caminando · ' + x.stopsN + ' paradas</span></b><small>' + (x.next ? 'pasa en <span class="eta">' + etaTxt(x.next.min) + '</span>' : 'sin bus cerca') + '</small></div>'; }).join('') + '</div>';
-});
-
 // ---------- 📲 Compartir un bus ----------
 function shareBus(id){
   const b = buses.find(x => (x.id || x.plate) === id); if (!b) return;
@@ -1172,6 +1161,201 @@ if (qs.get('seguir')){
   const tryFollow = () => { if (buses.some(x => (x.id || x.plate) === fid)) followBus(fid); else if (++tries < 15) setTimeout(tryFollow, 2000); };
   setTimeout(tryFollow, 1500);
 }
+
+// ---------- 🧭 ¿Cómo llego? Rutas directas y con un trasbordo ----------
+const tripLayer = L.layerGroup().addTo(map);
+let tripOpts = [];
+function slicePath(d, a0, a1){
+  const pts = [pointAt(d, a0)];
+  for (let i = 0; i < d.c.length; i++) if (d.c[i] > a0 && d.c[i] < a1) pts.push(d.s[i]);
+  pts.push(pointAt(d, a1));
+  return pts;
+}
+function legSpeed(rid){ return isTroncal(rid) ? 6.5 : 4.2; }
+function rideSec(d, rid, a0, a1){ const n = stopsBetween(d, a0, a1); return (a1 - a0) / legSpeed(rid) + n * (isTroncal(rid) ? 25 : 10); }
+async function planTrip(dest){
+  $('tripTitle').textContent = 'Cómo llegar a ' + dest.name;
+  $('tripRes').innerHTML = '<div class="muted">Buscando la mejor forma…</div>';
+  if (!$('tripDlg').open) $('tripDlg').showModal();
+  if (!me){ $('tripRes').innerHTML = '<div class="muted">Necesito su ubicación: toque ◎, dele permiso y vuelva a intentar.</div>'; return; }
+  const WALK = 1.2; // m/s caminando
+  const origins = stops.map(s => [dist(me[0], me[1], s[2], s[3]), s]).filter(x => x[0] < 800).sort((a, b) => a[0] - b[0]).slice(0, 40);
+  let dests = stops.map(s => [dist(dest.lat, dest.lon, s[2], s[3]), s]).filter(x => x[0] < 600).sort((a, b) => a[0] - b[0]).slice(0, 40);
+  if (dest.sid && stopById[dest.sid]) dests = [[0, stopById[dest.sid]], ...dests.filter(x => x[1][0] !== dest.sid)];
+  if (!origins.length){ $('tripRes').innerHTML = '<div class="muted">No hay paraderos a menos de 800 m de usted.</div>'; return; }
+  if (!dests.length){ $('tripRes').innerHTML = '<div class="muted">No hay paraderos a menos de 600 m de ese lugar.</div>'; return; }
+  const oWalk = {}, dWalk = {};
+  for (const [w, s] of origins) oWalk[s[0]] = w;
+  for (const [w, s] of dests) if (!(s[0] in dWalk)) dWalk[s[0]] = w;
+  const R1 = [...new Set(origins.flatMap(([, s]) => stopRoutes[s[0]] || []))];
+  const R2 = [...new Set(dests.flatMap(([, s]) => stopRoutes[s[0]] || []))];
+  await Promise.all([...new Set([...R1, ...R2])].map(loadPath));
+  const P = r => (pathSync[r] || [])[0];
+  const opts = [];
+  // mejor sitio para subirse a una ruta (desde usted) y para bajarse (hacia el destino)
+  const board = (d, r, maxIdx) => { let b = null; d.p.forEach((sid, i) => { if (i >= maxIdx || !(sid in oWalk)) return; const c = oWalk[sid] / WALK - d.pa[i] / legSpeed(r); if (!b || c < b.c) b = {i, c}; }); return b; };
+  const alight = (d, r, minIdx) => { let b = null; d.p.forEach((sid, i) => { if (i <= minIdx || !(sid in dWalk)) return; const c = dWalk[sid] / WALK + d.pa[i] / legSpeed(r); if (!b || c < b.c) b = {i, c}; }); return b; };
+  // Directas
+  for (const r of R1.filter(x => R2.includes(x))){
+    const d = P(r); if (!d) continue; stopsBetween(d, 0, 0);
+    const bo = board(d, r, d.p.length); if (!bo) continue;
+    const al = alight(d, r, bo.i); if (!al) continue;
+    const sec = oWalk[d.p[bo.i]] / WALK + rideSec(d, r, d.pa[bo.i], d.pa[al.i]) + dWalk[d.p[al.i]] / WALK;
+    opts.push({sec, legs: [{r, d, i0: bo.i, i1: al.i}]});
+  }
+  // Con un trasbordo: celdas con los paraderos de las rutas que llegan al destino
+  const grid = new Map(), cell = (la, lo) => Math.round(la / 0.003) + ',' + Math.round(lo / 0.003);
+  for (const r of R2){
+    const d = P(r); if (!d) continue; stopsBetween(d, 0, 0);
+    const al = alight(d, r, -1); if (!al) continue;
+    for (let k = 0; k < al.i; k++){
+      const st = stopById[d.p[k]]; if (!st) continue;
+      const key = cell(st[2], st[3]); if (!grid.has(key)) grid.set(key, []);
+      grid.get(key).push({r, d, k, al: al.i, st});
+    }
+  }
+  const best2 = {};
+  for (const r1 of R1){
+    const d1 = P(r1); if (!d1) continue; stopsBetween(d1, 0, 0);
+    const bo = board(d1, r1, d1.p.length); if (!bo) continue;
+    const walk0 = oWalk[d1.p[bo.i]];
+    for (let j = bo.i + 1; j < d1.p.length; j++){
+      const sj = stopById[d1.p[j]]; if (!sj) continue;
+      const [cy, cx] = cell(sj[2], sj[3]).split(',').map(Number);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++){
+        for (const e of grid.get((cy + dy) + ',' + (cx + dx)) || []){
+          if (routeInfo(e.r).short === routeInfo(r1).short) continue;
+          const tw = dist(sj[2], sj[3], e.st[2], e.st[3]); if (tw > 300) continue;
+          const sec = walk0 / WALK + rideSec(d1, r1, d1.pa[bo.i], d1.pa[j]) + tw / WALK + 240 + rideSec(e.d, e.r, e.d.pa[e.k], e.d.pa[e.al]) + dWalk[e.d.p[e.al]] / WALK;
+          const key = routeInfo(r1).short + '>' + routeInfo(e.r).short;
+          if (!best2[key] || sec < best2[key].sec) best2[key] = {sec, legs: [{r: r1, d: d1, i0: bo.i, i1: j}, {r: e.r, d: e.d, i0: e.k, i1: e.al}], tw};
+        }
+      }
+    }
+  }
+  const direct = opts.sort((a, b) => a.sec - b.sec).slice(0, 3);
+  const transfer = Object.values(best2).sort((a, b) => a.sec - b.sec).filter(t => !direct.length || t.sec < direct[0].sec * 0.85).slice(0, direct.length ? 2 : 4);
+  tripOpts = [...direct, ...transfer].sort((a, b) => a.sec - b.sec);
+  if (!tripOpts.length){ $('tripRes').innerHTML = '<div class="muted">No encontré cómo llegar con máximo un trasbordo desde un paradero cerca de usted.</div>'; return; }
+  for (const o of tripOpts){ const l = o.legs[0]; try { const a = await arrivals(l.d.p[l.i0], [l.r]); o.next = a[0]; } catch(e){} }
+  $('tripRes').innerHTML = tripOpts.map((o, n) => {
+    const tot = o.sec / 60 + (o.next ? Math.max(0, o.next.min - oWalk[o.legs[0].d.p[o.legs[0].i0]] / WALK / 60) : 0);
+    const steps = o.legs.map((l, k) => { const r = routeInfo(l.r), a = stopById[l.d.p[l.i0]], b = stopById[l.d.p[l.i1]];
+      return (k ? '<div class="muted">🔁 Cambie de bus' + (o.tw > 30 ? ' (camine ' + kmTxt(o.tw) + ')' : '') + '</div>' : '') +
+        '<div><span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> de <b>' + esc(a ? a[1] : '') + '</b> a <b>' + esc(b ? b[1] : '') + '</b> <span class="muted">(' + (l.i1 - l.i0) + ' paradas)</span></div>'; }).join('');
+    const w0 = oWalk[o.legs[0].d.p[o.legs[0].i0]], last = o.legs[o.legs.length - 1], w1 = dWalk[last.d.p[last.i1]];
+    return '<div class="trip" data-plan="' + n + '"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + (o.legs.length === 1 ? 'Directo' : 'Con 1 trasbordo') + '</b><span class="eta">~' + etaTxt(tot) + '</span></div>' +
+      '<div class="muted">🚶 ' + kmTxt(w0) + ' hasta el paradero' + (o.next ? ' · el bus pasa en ' + etaTxt(o.next.min) : '') + '</div>' + steps +
+      '<div class="muted">🚶 ' + kmTxt(w1) + ' hasta el destino</div><div class="muted" style="margin-top:4px">Toque para verlo en el mapa ›</div></div>';
+  }).join('');
+}
+function showPlan(o){
+  tripLayer.clearLayers();
+  const all = [];
+  const walk = (a, b) => { L.polyline([a, b], {color: '#8b949e', weight: 4, dashArray: '2 8', pane: 'rutas', renderer: routeRenderer}).addTo(tripLayer); all.push(a, b); };
+  const first = stopById[o.legs[0].d.p[o.legs[0].i0]];
+  walk(me, [first[2], first[3]]);
+  o.legs.forEach((l, k) => {
+    const pts = slicePath(l.d, l.d.pa[l.i0], l.d.pa[l.i1]);
+    L.polyline(pts, {color: '#ffffff', weight: 9, opacity: .8, pane: 'rutas', renderer: routeRenderer}).addTo(tripLayer);
+    L.polyline(pts, {color: LINE_COLORS[k], weight: 6, pane: 'rutas', renderer: routeRenderer}).addTo(tripLayer);
+    all.push(...pts);
+    const a = stopById[l.d.p[l.i0]], b = stopById[l.d.p[l.i1]];
+    L.circleMarker([a[2], a[3]], {radius: 7, color: LINE_COLORS[k], weight: 3, fillColor: '#fff', fillOpacity: 1}).bindTooltip('Súbase al ' + routeInfo(l.r).short + ' en ' + a[1]).addTo(tripLayer);
+    L.circleMarker([b[2], b[3]], {radius: 7, color: LINE_COLORS[k], weight: 3, fillColor: '#fff', fillOpacity: 1}).bindTooltip('Bájese en ' + b[1]).addTo(tripLayer);
+    if (o.legs[k + 1]){ const n = stopById[o.legs[k + 1].d.p[o.legs[k + 1].i0]]; walk([b[2], b[3]], [n[2], n[3]]); }
+  });
+  const last = o.legs[o.legs.length - 1], z = stopById[last.d.p[last.i1]];
+  if (tripDest){ walk([z[2], z[3]], [tripDest.lat, tripDest.lon]); L.marker([tripDest.lat, tripDest.lon]).bindTooltip(tripDest.name).addTo(tripLayer); }
+  $('tripDlg').close(); setSheet(false);
+  map.fitBounds(L.latLngBounds(all), {paddingTopLeft: [20, 110], paddingBottomRight: [20, $('sheet').offsetHeight + 20]});
+  $('tripTxt').textContent = '🧭 Viaje a ' + (tripDest ? tripDest.name : '') + ': ' + o.legs.map(l => routeInfo(l.r).short).join(' → ');
+  $('tripBar').className = 'bar on';
+}
+let tripDest = null;
+function goTo(dest){ tripDest = dest; addRecent({t: 'p', label: dest.name, lat: dest.lat, lon: dest.lon, sid: dest.sid || ''}); planTrip(dest); }
+$('tripRes').addEventListener('click', e => { const t = e.target.closest('[data-plan]'); if (t) showPlan(tripOpts[+t.dataset.plan]); });
+$('tripClose').addEventListener('click', () => $('tripDlg').close());
+$('tripOff').addEventListener('click', () => { tripLayer.clearLayers(); $('tripBar').className = 'bar'; });
+$('goBtn').addEventListener('click', () => { const st = stopById[openStop]; if (!st) return; $('stopDlg').close(); goTo({lat: st[2], lon: st[3], name: st[1], sid: st[0]}); });
+
+// ---------- 📍 Buscar direcciones y lugares ----------
+let placeT = null, placeQ = '';
+function searchPlaces(raw){
+  clearTimeout(placeT);
+  const q = raw.trim();
+  if (q.length < 4){ $('placeRes').innerHTML = ''; return; }
+  placeT = setTimeout(async () => {
+    placeQ = q;
+    $('placeRes').innerHTML = '<h3>📍 Lugares y direcciones</h3><div class="muted">Buscando…</div>';
+    const clean = q.replace(/#/g, ' ').replace(/\bno\.?\s/gi, ' ');
+    const out = [];
+    const add = (name, sub, lat, lon) => { if (!out.some(x => dist(x.lat, x.lon, lat, lon) < 60)) out.push({name, sub, lat, lon}); };
+    await Promise.allSettled([
+      fetch('https://photon.komoot.io/api/?limit=6&bbox=-74.25,4.45,-73.98,4.85&q=' + encodeURIComponent(clean + ' Bogotá')).then(r => r.json()).then(j => {
+        for (const f of j.features || []){ const p = f.properties || {}, c = f.geometry.coordinates;
+          add(p.name || [p.street, p.housenumber].filter(Boolean).join(' ') || clean, [p.street && p.name ? p.street : '', p.district || p.locality || '', p.city || ''].filter(Boolean).join(', '), c[1], c[0]); } }),
+      fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&countrycodes=co&viewbox=-74.25,4.85,-73.98,4.45&bounded=1&accept-language=es&q=' + encodeURIComponent(clean + ', Bogotá')).then(r => r.json()).then(j => {
+        for (const p of j || []) add(p.name || p.display_name.split(',')[0], p.display_name.split(',').slice(1, 3).join(',').trim(), +p.lat, +p.lon); })
+    ]);
+    if (placeQ !== q) return;
+    $('placeRes').innerHTML = '<h3>📍 Lugares y direcciones</h3>' + (out.length ? '<div class="list">' + out.slice(0, 6).map((p, i) =>
+      '<div class="row" data-place="' + i + '"><b>' + esc(p.name) + '<br><span class="muted" style="font-weight:400">' + esc(p.sub) + '</span></b><small>🧭 ›</small></div>').join('') + '</div>'
+      : '<div class="muted">No encontré ese lugar. Pruebe con otra forma, por ejemplo "Calle 80 70 20" o el nombre del sitio.</div>');
+    $('placeRes')._list = out;
+  }, 700);
+}
+$('placeRes').addEventListener('click', e => {
+  const r = e.target.closest('[data-place]'); if (!r) return;
+  const p = $('placeRes')._list[+r.dataset.place]; if (!p) return;
+  goTo({lat: p.lat, lon: p.lon, name: p.name});
+});
+
+// ---------- 🕘 Recientes ----------
+let recents = []; try { recents = JSON.parse(localStorage.getItem('busRecent') || '[]'); } catch(e){}
+function addRecent(x){
+  recents = [x, ...recents.filter(y => !(y.t === x.t && y.label === x.label))].slice(0, 8);
+  try { localStorage.setItem('busRecent', JSON.stringify(recents)); } catch(e){}
+}
+function renderRecents(){
+  if ($('q').value.trim() || !recents.length) return;
+  $('results').innerHTML = '<h3>🕘 Recientes</h3><div class="tags">' + recents.map((x, i) =>
+    '<button class="tag" style="background:var(--card);color:var(--ink);border:1px solid var(--line)" data-recent="' + i + '">' + (x.t === 'r' ? '🚌 ' : x.t === 's' ? '🚏 ' : '📍 ') + esc(x.label) + '</button>').join('') + '</div>';
+}
+$('results').addEventListener('click', e => {
+  const t = e.target.closest('[data-recent]'); if (!t) return;
+  e.stopPropagation();
+  const x = recents[+t.dataset.recent]; if (!x) return;
+  if (x.t === 'r'){ $('q').value = x.label; search(); setFilter(x.ids); renderRoutePanel(); }
+  else if (x.t === 's'){ centerOn([x.lat, x.lon], 17); showStop(x.sid); }
+  else goTo({lat: x.lat, lon: x.lon, name: x.label, sid: x.sid});
+}, true);
+$('q').addEventListener('focus', renderRecents);
+
+// ---------- 🚦 Mapa del trancón ----------
+const trafficLayer = L.layerGroup().addTo(map);
+let trafficOn = false;
+function drawTraffic(){
+  trafficLayer.clearLayers();
+  if (!trafficOn) return;
+  const cells = new Map();
+  for (const [k, c] of traffic){ const key = k.slice(1); const x = cells.get(key) || [0, 0]; x[0] += c[0]; x[1] += c[1]; cells.set(key, x); }
+  for (const [key, c] of cells){
+    const v = c[0] / c[1]; const [y, x] = key.split(',').map(Number);
+    const color = v < 2.2 ? '#f85149' : v < 4.5 ? '#d29922' : '#2ea043';
+    L.rectangle([[(y - .5) * 0.003, (x - .5) * 0.003], [(y + .5) * 0.003, (x + .5) * 0.003]], {color, weight: 0, fillOpacity: .32, pane: 'rutas', renderer: routeRenderer, interactive: false}).addTo(trafficLayer);
+  }
+}
+$('trafficBtn').addEventListener('click', () => {
+  trafficOn = !trafficOn; $('trafficBtn').classList.toggle('on', trafficOn);
+  if (trafficOn) setStatus('ok', '🚦 Trancón: rojo lento · amarillo medio · verde fluido');
+  drawTraffic();
+});
+
+// ---------- 🔠 Letra grande ----------
+function applyBig(){ document.body.classList.toggle('big', store.get('bigText') === '1'); $('bigChk').checked = store.get('bigText') === '1'; }
+$('bigChk').addEventListener('change', () => { store.set('bigText', $('bigChk').checked ? '1' : ''); applyBig(); });
+applyBig();
 
 // ---------- Arranque ----------
 dataReady.then(() => { search(); showNear(); });
