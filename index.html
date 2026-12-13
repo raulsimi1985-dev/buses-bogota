@@ -49,6 +49,15 @@ dialog input{width:100%;background:var(--bg);border:1px solid var(--line);color:
 dialog button{background:var(--acc);border:0;color:#fff;border-radius:10px;padding:10px 16px;font-size:15px;margin-top:8px}
 dialog button.sec{background:var(--line)}
 .bus svg{display:block;filter:drop-shadow(0 1px 1px #000)}
+#bars{position:fixed;top:62px;left:10px;right:10px;z-index:1000;display:flex;flex-direction:column;gap:6px}
+.bar{display:none;align-items:center;gap:8px;background:rgba(13,17,23,.95);border:1px solid var(--line);border-radius:14px;padding:8px 8px 8px 12px;font-size:14px}
+.bar.on{display:flex}.bar span{flex:1;min-width:0}
+.bar button{background:var(--line);border:0;color:var(--ink);border-radius:10px;padding:6px 10px;font-size:14px}
+.bar.alarm{border-color:var(--warn)}.bar.alarm.ring{background:#3d2a00}
+#stopDlg{max-height:85vh;overflow:auto}
+.eta{font-weight:700;color:#7ee787;white-space:nowrap}
+.pbtn{background:var(--acc);border:0;color:#fff;border-radius:10px;padding:7px 12px;font-size:14px;margin-top:8px;cursor:pointer}
+.mini{background:var(--line);border:0;color:var(--ink);border-radius:8px;padding:4px 8px;font-size:13px;cursor:pointer}
 #alertBtn{display:none;width:auto;border-radius:22px;padding:0 12px;font-size:15px;font-weight:700;background:#3d2a00;border-color:var(--warn);color:#ffd27a}
 #alertDlg{max-height:80vh;overflow:auto}
 .al{border-top:1px solid var(--line);padding:10px 0}
@@ -62,6 +71,10 @@ dialog button.sec{background:var(--line)}
   <div class="chip"><i class="dot" id="dot"></i><span id="status">Cargando…</span></div>
   <button class="btn" id="alertBtn" title="Alertas del servicio">⚠ 0</button>
   <button class="btn" id="cfg" title="Ajustes">⚙</button>
+</div>
+<div id="bars">
+  <div class="bar alarm" id="alarmBar"><span id="alarmTxt"></span><button id="alarmOff">✕</button></div>
+  <div class="bar" id="followBar"><span id="followTxt"></span><button id="followOff">Dejar de seguir</button></div>
 </div>
 <div class="side">
   <button class="btn" id="me" title="Mi ubicación">◎</button>
@@ -78,6 +91,16 @@ dialog button.sec{background:var(--line)}
   <h3>Paraderos cerca de usted</h3>
   <div class="list" id="near"><div class="muted">Buscando su ubicación…</div></div>
 </div>
+
+<dialog id="stopDlg">
+  <b id="stopName" style="font-size:17px"></b>
+  <div class="muted" id="stopCode"></div>
+  <h3>Próximos buses</h3>
+  <div class="list" id="stopEta"></div>
+  <h3>Rutas que paran aquí (toque una para verla)</h3>
+  <div class="tags" id="stopRoutes"></div>
+  <div><button class="sec" id="stopClose">Cerrar</button></div>
+</dialog>
 
 <dialog id="alertDlg">
   <b>⚠ Alertas de TransMilenio</b>
@@ -341,14 +364,16 @@ async function refresh(){
     const f = await getFeed();
     updateTrack(f.buses);
     buses = f.buses; feedTs = f.ts || Date.now() / 1000; lastErr = ''; setTimeout(showNearBuses, 0);
-    draw(); tick();
+    draw(); tick(); updateFollow(); checkAlarm(); if (openStop) showStop(openStop);
   } catch(e){
     lastErr = e.message || String(e);
     if (!buses.length) setStatus('bad', 'No se pudo leer TransMilenio · toque ⚙');
   }
 }
 
-function visibleBuses(){ return filter ? buses.filter(b => filter.includes(b.route)) : buses; }
+// Buses "fantasma": los que llevan más de 10 minutos sin reportar posición se esconden
+function alive(b){ return !b.ts || Date.now() / 1000 - b.ts < 600; }
+function visibleBuses(){ return buses.filter(b => alive(b) && (!filter || filter.includes(b.route))); }
 
 function popupHtml(b){
   const r = routeInfo(b.route);
@@ -358,7 +383,8 @@ function popupHtml(b){
     (st ? '<br><span class="muted">Última parada: ' + esc(st[1]) + '</span>' : '') +
     (b.head != null ? '<br><span class="muted">Va hacia el ' + ['norte','nororiente','oriente','suroriente','sur','suroccidente','occidente','noroccidente'][Math.round(b.head / 45) % 8] + '</span>' : '') +
     (b.plate ? '<br><span class="muted">Placa ' + esc(b.plate) + '</span>' : '') +
-    (age ? '<br><span class="muted">Reportó ' + age + '</span>' : '');
+    (age ? '<br><span class="muted">Reportó ' + age + '</span>' : '') +
+    ((b.id || b.plate) ? '<br><button class="pbtn" data-follow="' + esc(b.id || b.plate) + '">📍 Seguir este bus</button>' : '');
 }
 
 // ---------- Movimiento suave ----------
@@ -403,6 +429,7 @@ function draw(){
     if (id){ shown[id] = cur; live.push({id, b, m, cur}); }
   }
   drawStops();
+  drawRoute();
 }
 
 function drawStops(){
@@ -414,7 +441,7 @@ function drawStops(){
     if (!bd.contains([s[2], s[3]])) continue;
     if (++n > 400) break;
     L.circleMarker([s[2], s[3]], {radius: 4, color: '#8b949e', weight: 2, fillColor: '#0d1117', fillOpacity: 1})
-      .bindPopup('<b>' + esc(s[1]) + '</b>' + (s[4] ? '<br><span class="muted">Código ' + esc(s[4]) + '</span>' : ''))
+      .bindPopup('<b>' + esc(s[1]) + '</b>' + (s[4] ? '<br><span class="muted">Código ' + esc(s[4]) + '</span>' : '') + '<br><button class="pbtn" data-stop="' + esc(s[0]) + '">⏱ Ver qué buses vienen</button>')
       .addTo(stopLayer);
   }
 }
@@ -428,7 +455,7 @@ function showNear(){
   if (!me || !stops.length) return;
   const near = stops.map(s => [dist(me[0], me[1], s[2], s[3]), s]).filter(x => x[0] < 600).sort((a, b) => a[0] - b[0]).slice(0, 8);
   $('near').innerHTML = near.length ? near.map(([d, s]) =>
-    '<div class="row" data-lat="' + s[2] + '" data-lon="' + s[3] + '"><b>' + esc(s[1]) + '</b><small>' + Math.round(d) + ' m</small></div>').join('')
+    '<div class="row" data-stop="' + esc(s[0]) + '" data-lat="' + s[2] + '" data-lon="' + s[3] + '"><b>' + esc(s[1]) + '</b><small>' + Math.round(d) + ' m ›</small></div>').join('')
     : '<div class="muted">No hay paraderos a menos de 600 m.</div>';
 }
 $('near').addEventListener('click', e => { const r = e.target.closest('.row'); if (r) map.setView([+r.dataset.lat, +r.dataset.lon], 17); });
@@ -488,7 +515,7 @@ function search(){
   if (q.length >= 3){
     const ss = stops.filter(s => norm(s[1]).includes(q) || norm(s[4]) === q).slice(0, 8);
     if (ss.length) html += '<h3>Paraderos y estaciones</h3><div class="list">' + ss.map(s =>
-      '<div class="row" data-lat="' + s[2] + '" data-lon="' + s[3] + '"><b>' + esc(s[1]) + '</b><small>' + esc(s[4]) + '</small></div>').join('') + '</div>';
+      '<div class="row" data-stop="' + esc(s[0]) + '" data-lat="' + s[2] + '" data-lon="' + s[3] + '"><b>' + esc(s[1]) + '</b><small>' + esc(s[4]) + ' ›</small></div>').join('') + '</div>';
   }
   if (!html) html = '<div class="muted" style="margin-top:10px">' + (Object.keys(routes).length ? 'No encontré esa ruta o paradero.' : 'Las rutas todavía se están descargando; intente en unos minutos.') + '</div>';
   $('results').innerHTML = html;
@@ -518,6 +545,181 @@ $('save').addEventListener('click', () => { store.set('proxy', $('proxy').value.
 
 // ---------- Hoja inferior: ajusta los botones ----------
 new ResizeObserver(() => document.documentElement.style.setProperty('--sheet', $('sheet').offsetHeight + 'px')).observe($('sheet'));
+
+// ---------- Recorridos y paraderos por ruta ----------
+let stopRoutes = {};
+fetch('data/stop_routes.json').then(r => r.ok ? r.json() : {}).then(j => { stopRoutes = j; }).catch(() => {});
+const pathCache = {};
+function loadPath(rid){
+  if (!(rid in pathCache)) pathCache[rid] = fetch('data/r/' + String(rid).replace(/[^\w-]/g, '') + '.json').then(r => r.ok ? r.json() : []).then(ds => ds.map(prepPath)).catch(() => []);
+  return pathCache[rid];
+}
+function prepPath(d){ const c = [0]; for (let i = 1; i < d.s.length; i++) c.push(c[i - 1] + dist(d.s[i - 1][0], d.s[i - 1][1], d.s[i][0], d.s[i][1])); d.c = c; return d; }
+// Ubica un punto sobre el recorrido: cuántos metros lleva desde el inicio y qué tan lejos está de la línea
+function project(d, lat, lon){
+  const k = Math.cos(lat * Math.PI / 180);
+  let best = Infinity, along = 0, seg = 1;
+  for (let i = 1; i < d.s.length; i++){
+    const ax = d.s[i - 1][1] * k, ay = d.s[i - 1][0], bx = d.s[i][1] * k, by = d.s[i][0], px = lon * k, py = lat;
+    const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1e-18;
+    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L2));
+    const dd = (px - ax - t * dx) ** 2 + (py - ay - t * dy) ** 2;
+    if (dd < best){ best = dd; along = d.c[i - 1] + t * (d.c[i] - d.c[i - 1]); seg = i; }
+  }
+  return {along, off: Math.sqrt(best) * 111320, seg};
+}
+const routeLayer = L.layerGroup().addTo(map);
+let routeKey = '';
+async function drawRoute(){
+  const key = filter ? filter.join() : '';
+  if (key === routeKey) return;
+  routeKey = key; routeLayer.clearLayers();
+  if (!filter) return;
+  for (const rid of filter){
+    const ds = await loadPath(rid);
+    if (routeKey !== key) return;
+    const color = routeInfo(rid).color;
+    for (const d of ds){
+      L.polyline(d.s, {color, weight: 5, opacity: .55, interactive: false}).addTo(routeLayer);
+      for (const sid of d.p){ const st = stopById[sid]; if (st) L.circleMarker([st[2], st[3]], {radius: 3, color, weight: 2, fillColor: '#0d1117', fillOpacity: 1}).bindPopup('<b>' + esc(st[1]) + '</b><br><button class="pbtn" data-stop="' + esc(sid) + '">⏱ Ver qué buses vienen</button>').addTo(routeLayer); }
+    }
+  }
+}
+
+// ---------- Tiempo de llegada a un paradero ----------
+const segBearing = (d, i) => bearing(d.s[i - 1][0], d.s[i - 1][1], d.s[i][0], d.s[i][1]);
+const angDiff = (a, b) => { const x = Math.abs(a - b) % 360; return x > 180 ? 360 - x : x; };
+async function arrivals(sid, onlyRoutes){
+  const st = stopById[sid]; if (!st) return [];
+  const rids = (stopRoutes[sid] || []).filter(r => !onlyRoutes || onlyRoutes.includes(r));
+  const out = [];
+  for (const rid of rids){
+    const ds = (await loadPath(rid)).filter(d => d.p.includes(sid));
+    if (!ds.length) continue;
+    const troncal = ['1', '6'].includes((routes[rid] || [])[3]);
+    for (const b of buses){
+      if (b.route !== rid || !alive(b)) continue;
+      const pos = predict(b);
+      let best = null;
+      for (const d of ds){
+        const sp = project(d, st[2], st[3]), bp = project(d, pos[0], pos[1]);
+        if (sp.off > 300 || bp.off > 250 || bp.along > sp.along + 20) continue;
+        if (b.head != null && angDiff(b.head, segBearing(d, bp.seg)) > 100) continue;
+        const left = Math.max(0, sp.along - bp.along);
+        if (!best || left < best) best = left;
+      }
+      if (best == null || best > 25000) continue;
+      const base = troncal ? 6.5 : 4.2; // m/s promedio con paradas y semáforos
+      const v = b.speed > 2 ? (b.speed + base) / 2 : base;
+      out.push({b, rid, left: best, min: best / v / 60});
+    }
+  }
+  return out.sort((a, b) => a.min - b.min);
+}
+const etaTxt = m => m < 1 ? 'llegando' : m < 60 ? Math.round(m) + ' min' : Math.floor(m / 60) + ' h ' + Math.round(m % 60) + ' min';
+const kmTxt = d => d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1) + ' km';
+
+let openStop = null;
+async function showStop(sid){
+  const st = stopById[sid]; if (!st) return;
+  openStop = sid;
+  $('stopName').textContent = st[1];
+  $('stopCode').textContent = st[4] ? 'Código ' + st[4] : '';
+  if (!$('stopDlg').open) $('stopDlg').showModal();
+  const rids = stopRoutes[sid] || [];
+  const groups = {};
+  for (const r of rids) (groups[routeInfo(r).short] ||= []).push(r);
+  $('stopRoutes').innerHTML = Object.keys(groups).sort().map(n => '<button class="tag" style="background:' + esc(routeInfo(groups[n][0]).color) + '" data-route="' + esc(groups[n].join(',')) + '">' + esc(n) + '</button>').join('') || '<span class="muted">' + (Object.keys(stopRoutes).length ? 'No hay rutas registradas en este paradero.' : 'Las rutas por paradero se están preparando; intente más tarde.') + '</span>';
+  $('stopEta').innerHTML = '<div class="muted">Calculando…</div>';
+  const list = await arrivals(sid);
+  if (openStop !== sid) return;
+  const seenR = {};
+  const rows = list.filter(x => { const k = routeInfo(x.rid).short; seenR[k] = (seenR[k] || 0) + 1; return seenR[k] <= 2; }).slice(0, 10);
+  $('stopEta').innerHTML = rows.length ? rows.map(x => { const r = routeInfo(x.rid);
+    return '<div class="row" data-lat="' + x.b.lat + '" data-lon="' + x.b.lon + '"><b><span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> <span class="muted">' + kmTxt(x.left) + '</span></b>' +
+      '<span><span class="eta">' + etaTxt(x.min) + '</span> <button class="mini" data-alarm="' + esc(sid) + '|' + esc(r.short) + '">🔔</button></span></div>'; }).join('')
+    : '<div class="muted">No veo buses acercándose a este paradero ahora mismo.</div>';
+}
+$('stopClose').addEventListener('click', () => { openStop = null; $('stopDlg').close(); });
+$('stopDlg').addEventListener('close', () => { openStop = null; });
+
+function setFilter(ids){
+  filter = ids; showAlertBtn();
+  const list = visibleBuses();
+  if (filter && list.length) map.fitBounds(L.latLngBounds(list.map(b => [b.lat, b.lon])).pad(0.2), {maxZoom: 15});
+  draw(); tick(); search();
+}
+
+// ---------- Aviso de llegada ----------
+let alarm = null; try { alarm = JSON.parse(localStorage.getItem('busAlarm') || 'null'); } catch(e){}
+const rang = {};
+function beep(){
+  try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    [0, .35, .7].forEach(t => { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = 880; o.connect(g); g.connect(ac.destination); g.gain.setValueAtTime(.3, ac.currentTime + t); g.gain.exponentialRampToValueAtTime(.001, ac.currentTime + t + .3); o.start(ac.currentTime + t); o.stop(ac.currentTime + t + .3); });
+  } catch(e){}
+}
+function setAlarm(sid, short){
+  const st = stopById[sid]; if (!st) return;
+  alarm = {sid, short, name: st[1], min: 4};
+  try { localStorage.setItem('busAlarm', JSON.stringify(alarm)); } catch(e){}
+  if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+  checkAlarm();
+}
+$('alarmOff').addEventListener('click', () => { alarm = null; try { localStorage.removeItem('busAlarm'); } catch(e){} $('alarmBar').className = 'bar alarm'; });
+async function checkAlarm(){
+  if (!alarm){ $('alarmBar').className = 'bar alarm'; return; }
+  const rids = (stopRoutes[alarm.sid] || []).filter(r => routeInfo(r).short === alarm.short);
+  const list = await arrivals(alarm.sid, rids);
+  const next = list[0];
+  let txt = '🔔 ' + alarm.short + ' → ' + alarm.name + ': ';
+  txt += next ? 'llega en ' + etaTxt(next.min) + ' (' + kmTxt(next.left) + ')' : 'esperando que se acerque uno…';
+  $('alarmTxt').textContent = txt;
+  const ring = next && next.min <= alarm.min;
+  $('alarmBar').className = 'bar alarm on' + (ring ? ' ring' : '');
+  if (ring){
+    const id = next.b.id || next.b.plate;
+    if (!rang[id]){
+      rang[id] = 1;
+      try { navigator.vibrate && navigator.vibrate([400, 200, 400, 200, 600]); } catch(e){}
+      beep();
+      try { if ('Notification' in window && Notification.permission === 'granted') new Notification('¡Ya viene su ' + alarm.short + '!', {body: 'Llega a ' + alarm.name + ' en ' + etaTxt(next.min) + '.', icon: 'icon-192.png', tag: 'bus'}); } catch(e){}
+    }
+  }
+}
+
+// ---------- Seguir un bus ----------
+let followId = null;
+function followBus(id){
+  followId = id; map.closePopup();
+  const b = buses.find(x => (x.id || x.plate) === id);
+  if (b) map.setView(predict(b), Math.max(map.getZoom(), 16));
+  updateFollow();
+}
+function updateFollow(){
+  if (!followId){ $('followBar').className = 'bar'; return; }
+  const b = buses.find(x => (x.id || x.plate) === followId);
+  if (!b){ $('followTxt').textContent = '📍 El bus que seguía dejó de reportar.'; $('followBar').className = 'bar on'; return; }
+  const r = routeInfo(b.route), st = b.stop && stopById[b.stop];
+  $('followTxt').textContent = '📍 Siguiendo ' + r.short + (b.plate ? ' · ' + b.plate : '') + (st ? ' · va por ' + st[1] : '');
+  $('followBar').className = 'bar on';
+}
+$('followOff').addEventListener('click', () => { followId = null; updateFollow(); });
+setInterval(() => {
+  if (!followId || document.hidden) return;
+  const it = live.find(x => x.id === followId);
+  const b = it ? null : buses.find(x => (x.id || x.plate) === followId);
+  const pos = it ? it.cur : b ? predict(b) : null;
+  if (pos && !map.getBounds().pad(-0.3).contains(pos)) map.panTo(pos);
+}, 1000);
+
+// Botones dentro de ventanitas y listas
+document.addEventListener('click', e => {
+  const f = e.target.closest('[data-follow]'); if (f){ e.preventDefault(); followBus(f.dataset.follow); return; }
+  const a = e.target.closest('[data-alarm]'); if (a){ e.preventDefault(); e.stopPropagation(); const [sid, short] = a.dataset.alarm.split('|'); setAlarm(sid, short); $('stopDlg').close(); return; }
+  const r = e.target.closest('[data-route]'); if (r){ e.preventDefault(); $('stopDlg').close(); $('q').value = routeInfo(r.dataset.route.split(',')[0]).short; setFilter(r.dataset.route.split(',')); return; }
+  const s = e.target.closest('[data-stop]'); if (s){ e.preventDefault(); e.stopPropagation(); map.closePopup(); if (s.dataset.lat) map.setView([+s.dataset.lat, +s.dataset.lon], 17); showStop(s.dataset.stop); }
+}, true);
 
 // ---------- Arranque ----------
 dataReady.then(() => { search(); showNear(); });
