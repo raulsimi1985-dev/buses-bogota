@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
-:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#e6edf3;--mute:#8b949e;--acc:#2ea043;--warn:#d29922;--bad:#f85149;--glass:rgba(13,17,23,.92);--ring:#3d2a00}
+:root{--tm:#d7261e;--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#e6edf3;--mute:#8b949e;--acc:#2ea043;--warn:#d29922;--bad:#f85149;--glass:rgba(13,17,23,.92);--ring:#3d2a00}
 /* Modo día (de 6 a. m. a 6 p. m.) */
 body.day{--bg:#ffffff;--card:#f3f5f7;--line:#d0d7de;--ink:#1f2328;--mute:#59636e;--glass:rgba(255,255,255,.95);--ring:#fff1c2}
 body.day .sheet{box-shadow:0 -4px 16px rgba(0,0,0,.12)}
@@ -20,19 +20,21 @@ body.day .chip,body.day .btn,body.day .bar{box-shadow:0 2px 8px rgba(0,0,0,.15)}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,Roboto,sans-serif}
 #map{position:fixed;inset:0;background:var(--bg)}
-body:not(.day) .dark-tiles{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6)}
+body:not(.day) .osm-tiles{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6)}
 .top{position:fixed;top:10px;left:10px;right:10px;z-index:1000;display:flex;gap:8px;align-items:center}
 .chip{background:var(--glass);border:1px solid var(--line);border-radius:22px;padding:8px 14px;font-size:14px;display:flex;align-items:center;gap:8px;flex:1;min-width:0}
 .chip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dot{width:10px;height:10px;border-radius:50%;background:var(--mute);flex:none}
 .dot.ok{background:var(--acc)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
-.btn{background:var(--glass);border:1px solid var(--line);color:var(--ink);border-radius:50%;width:44px;height:44px;font-size:20px;display:grid;place-items:center;flex:none;cursor:pointer}
+.btn{box-shadow:0 3px 10px rgba(0,0,0,.25);background:var(--glass);border:1px solid var(--line);color:var(--ink);border-radius:50%;width:44px;height:44px;font-size:20px;display:grid;place-items:center;flex:none;cursor:pointer}
 .side{position:fixed;right:10px;bottom:calc(var(--sheet,190px) + 12px);z-index:1000;display:flex;flex-direction:column;gap:8px}
 .sheet{position:fixed;left:0;right:0;bottom:0;z-index:1001;background:var(--bg);border-top:1px solid var(--line);border-radius:18px 18px 0 0;padding:10px 14px calc(12px + env(safe-area-inset-bottom));max-height:55vh;overflow:auto}
 .grab{display:flex;flex-direction:column;align-items:center;gap:4px;margin:-4px 0 8px;cursor:pointer;color:var(--mute);font-size:13px;user-select:none}
 .grab:before{content:'';width:40px;height:4px;background:var(--line);border-radius:2px}
 .sheet.min .extra{display:none}
-.sheet{max-height:45vh}
+.sheet{max-height:45vh;transition:max-height .25s ease}
+.sheet.full{max-height:88vh}
+.grab{padding:4px 0}
 .search{display:flex;gap:8px}
 .search input{flex:1;min-width:0;background:var(--card);border:1px solid var(--line);color:var(--ink);border-radius:12px;padding:12px 14px;font-size:16px}
 .search button{background:var(--card);border:1px solid var(--line);color:var(--ink);border-radius:12px;padding:0 14px;font-size:15px}
@@ -50,7 +52,8 @@ h3{font-size:13px;color:var(--mute);font-weight:600;margin:14px 0 6px}
 .cab{font-size:18px;width:26px;height:26px;display:grid;place-items:center;background:#fff;border:2px solid #e30613;border-radius:50%}
 .yo{width:22px;height:22px;border-radius:50%;background:#ffd54a;border:3px solid #fff;box-shadow:0 0 0 0 rgba(255,213,74,.7);animation:pulso 2s infinite}
 @keyframes pulso{0%{box-shadow:0 0 0 0 rgba(255,213,74,.7)}70%{box-shadow:0 0 0 16px rgba(255,213,74,0)}100%{box-shadow:0 0 0 0 rgba(255,213,74,0)}}
-.lbl{background:rgba(13,17,23,.85);border:0;border-radius:4px;color:#fff;font-weight:700;font-size:11px;padding:1px 4px;box-shadow:none}
+.lbl{background:#1f2328;border:1.5px solid #fff;border-radius:10px;color:#fff;font-weight:800;font-size:11px;padding:1px 7px;box-shadow:0 1px 4px rgba(0,0,0,.35);letter-spacing:.2px}
+.lbl.tT{background:#d7261e}.lbl.tZ{background:#1f6feb}.lbl.tA,.lbl.tD{background:#2e9e48}.lbl.tC{background:#e30613}
 .lbl:before{display:none}
 .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--card);color:var(--ink)}
 .leaflet-popup-content{margin:12px 14px;font-size:14px}
@@ -61,7 +64,7 @@ dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);bord
 dialog input{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:10px;font-size:16px;margin:6px 0}
 dialog button{background:var(--acc);border:0;color:#fff;border-radius:10px;padding:10px 16px;font-size:15px;margin-top:8px}
 dialog button.sec{background:var(--line)}
-.bus svg{display:block;filter:drop-shadow(0 1px 1px #000)}
+.bus svg{display:block;filter:drop-shadow(0 2px 2px rgba(0,0,0,.45))}
 .fring{width:66px;height:66px;border-radius:50%;display:grid;place-items:center;background:rgba(255,213,74,.28);box-shadow:0 0 0 3px #ffd54a,0 0 18px 4px rgba(255,213,74,.8);animation:fpulse 1.4s ease-in-out infinite}
 @keyframes fpulse{0%,100%{box-shadow:0 0 0 3px #ffd54a,0 0 10px 2px rgba(255,213,74,.6)}50%{box-shadow:0 0 0 5px #ffd54a,0 0 26px 10px rgba(255,213,74,.9)}}
 .lbl.flw{background:#ffd54a;color:#111;font-size:13px;padding:3px 8px;border-radius:8px}
@@ -73,8 +76,14 @@ dialog button.sec{background:var(--line)}
 .bar button{background:var(--line);border:0;color:var(--ink);border-radius:10px;padding:6px 10px;font-size:14px}
 .bar.alarm{border-color:var(--warn)}.bar.alarm.ring{background:var(--ring)}
 #stopDlg{max-height:85vh;overflow:auto}
-.eta{font-weight:700;color:#7ee787;white-space:nowrap}
-.pbtn{background:var(--acc);border:0;color:#fff;border-radius:10px;padding:7px 12px;font-size:14px;margin-top:8px;cursor:pointer}
+.eta{font-weight:800;white-space:nowrap;display:inline-block;padding:3px 9px;border-radius:10px;font-size:15px;background:#2ea04322;color:#2ea043}
+.rarr{font-size:10px;line-height:14px;width:14px;height:14px;text-align:center;text-shadow:0 0 2px #fff,0 0 2px #fff}
+.bico{display:inline-block;vertical-align:middle;margin-right:6px;transform:rotate(90deg) scale(.8)}
+.eta.mid{background:#d2992222;color:#b07d10}.eta.far{background:var(--line);color:var(--mute)}
+body:not(.day) .eta{color:#7ee787}body:not(.day) .eta.mid{color:#e3b341}
+.row{box-shadow:0 1px 3px rgba(0,0,0,.08);border-radius:14px;padding:12px 14px}
+.row:active{transform:scale(.99)}
+.pbtn{background:var(--tm);border:0;color:#fff;border-radius:10px;padding:7px 12px;font-size:14px;margin-top:8px;cursor:pointer}
 .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.acts .pbtn{margin-top:0;background:var(--card);color:var(--ink);border:1px solid var(--line)}
 #favs{display:flex;gap:6px;overflow-x:auto;margin-bottom:8px}#favs:empty{display:none}
 .fav{flex:none;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px 10px;font-size:13px;cursor:pointer;max-width:70vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
@@ -100,7 +109,7 @@ body.big .lbl{font-size:14px}body.big .leaflet-popup-content{font-size:17px}body
 <div class="top">
   <div class="chip"><i class="dot" id="dot"></i><span id="status">Cargando…</span></div>
   <button class="btn" id="alertBtn" title="Alertas del servicio">⚠ 0</button>
-  <button class="btn" id="cfg" title="Ajustes">⚙</button>
+  <button class="btn" id="cfg" title="Ajustes"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
 </div>
 <div id="bars">
   <div class="bar alarm" id="alarmBar"><span id="alarmTxt"></span><button id="alarmOff">✕</button></div>
@@ -110,8 +119,8 @@ body.big .lbl{font-size:14px}body.big .leaflet-popup-content{font-size:17px}body
   <div class="bar" id="followBar"><span id="followTxt"></span><button class="go" id="followGo">Ver bus</button><button id="followOff">✕</button></div>
 </div>
 <div class="side">
-  <button class="btn" id="trafficBtn" title="Mapa del trancón">🚦</button>
-  <button class="btn" id="me" title="Mi ubicación">◎</button>
+  <button class="btn" id="trafficBtn" title="Mapa del trancón"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="7" r="1.6" fill="#f85149" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="#d29922" stroke="none"/><circle cx="12" cy="17" r="1.6" fill="#2ea043" stroke="none"/></svg></button>
+  <button class="btn" id="me" title="Mi ubicación"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
 </div>
 <div class="sheet min" id="sheet">
   <div class="grab" id="grab"><span id="grabTxt">▲ Ver buses y paraderos cerca</span></div>
@@ -192,10 +201,23 @@ const store = {get(k){try{return localStorage.getItem(k)}catch(e){return null}},
 
 // ---------- Mapa ----------
 const map = L.map('map', {zoomControl:false, preferCanvas:true}).setView([4.65, -74.09], 13);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  maxZoom: 19, className: 'dark-tiles',
-  attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · Datos: TRANSMILENIO S.A.'
-}).addTo(map);
+// Mapa limpio estilo "lienzo": calles y nombres, sin íconos de tiendas que distraigan
+const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/';
+const tileOpt = {maxZoom: 19, maxNativeZoom: 16, attribution: 'Mapa © Esri, HERE, Garmin, © OpenStreetMap · Datos: TRANSMILENIO S.A.'};
+const tiles = {
+  day: [L.tileLayer(ESRI + 'World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', tileOpt), L.tileLayer(ESRI + 'World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {...tileOpt, attribution: ''})],
+  night: [L.tileLayer(ESRI + 'World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', tileOpt), L.tileLayer(ESRI + 'World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {...tileOpt, attribution: ''})]
+};
+// Cuando se acerca mucho (calles), el mapa detallado de OpenStreetMap muestra mejor las calles pequeñas
+const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, minZoom: 17, className: 'osm-tiles', attribution: '© OpenStreetMap'});
+let tileMode = '';
+function setTiles(){
+  const mode = document.body.classList.contains('day') ? 'day' : 'night';
+  if (mode === tileMode) return;
+  for (const k in tiles) tiles[k].forEach(t => map.removeLayer(t));
+  tiles[mode].forEach(t => t.addTo(map)); osm.addTo(map); tileMode = mode;
+}
+setTiles(); setInterval(setTiles, 60000);
 const busLayer = L.layerGroup().addTo(map);
 const lblLayer = L.layerGroup().addTo(map);
 const stopLayer = L.layerGroup().addTo(map);
@@ -247,8 +269,11 @@ function busLabel(b){
 function routeInfo(id){
   const r = routes[id];
   if (!r) return {short: id || '?', long: '', color: '#58a6ff'};
-  let color = r[2] ? '#' + r[2].replace('#','') : '';
-  if (!color || color === '#FFFFFF' || color === '#ffffff') color = r[3] === '1' ? '#e5322d' : r[3] === '6' ? '#e5322d' : '#2f81f7';
+  // colores oficiales, pero en tonos agradables (los datos traen rojo/azul/verde puros)
+  const raw = (r[2] || '').replace('#', '').toLowerCase();
+  const nice = {ff0000: '#d7261e', '0000ff': '#1f6feb', '00ff00': '#2e9e48', e30613: '#e30613'};
+  let color = nice[raw] || (raw && raw !== 'ffffff' ? '#' + raw : '');
+  if (!color) color = r[3] === '1' ? '#d7261e' : r[3] === '2' || r[3] === '6' ? '#2e9e48' : '#1f6feb';
   return {short: r[0] || id, long: r[1], color};
 }
 
@@ -469,18 +494,27 @@ const BUS_COL = {T: '#d7261e', A: '#2ea043', D: '#2ea043', Z: '#1f6feb', C: '#e3
 function busSvg(type, edge){
   const c = BUS_COL[type], e = edge || '#0d1117', glass = '#cfe8ff';
   if (type === 'C') return '<svg width="18" height="18" viewBox="0 0 18 18"><rect x="2" y="3" width="14" height="13" rx="3" fill="#e30613" stroke="' + e + '" stroke-width="1.6"/><rect x="4" y="5" width="10" height="5" rx="1" fill="' + glass + '"/><path d="M9 0v3" stroke="#333" stroke-width="1.5"/></svg>';
-  if (type === 'T') return '<svg width="16" height="40" viewBox="0 0 16 40">' +
+  if (type === 'T') return '<svg width="18" height="40" viewBox="-1 0 18 40">' +
+    '<rect x="-.6" y="4" width="2" height="4" rx=".8" fill="#222"/><rect x="14.6" y="4" width="2" height="4" rx=".8" fill="#222"/>' +
+    '<rect x="-.6" y="13" width="2" height="4" rx=".8" fill="#222"/><rect x="14.6" y="13" width="2" height="4" rx=".8" fill="#222"/>' +
+    '<rect x="-.6" y="32" width="2" height="4" rx=".8" fill="#222"/><rect x="14.6" y="32" width="2" height="4" rx=".8" fill="#222"/>' +
+    '<path d="M1.5 3.2 L-.8 2.2 M14.5 3.2 L16.8 2.2" stroke="#222" stroke-width="1.1" stroke-linecap="round"/>' +
     '<rect x="1.5" y="1" width="13" height="18" rx="3.5" fill="' + c + '" stroke="' + e + '" stroke-width="1.6"/>' +
     '<rect x="3.5" y="2.6" width="9" height="3.6" rx="1.2" fill="' + glass + '"/>' +
     '<rect x="3" y="18.6" width="10" height="3" fill="#3a3a3a"/><path d="M4 19.4h8M4 20.8h8" stroke="#777" stroke-width=".6"/>' +
     '<rect x="1.5" y="21.2" width="13" height="17.6" rx="2.5" fill="' + c + '" stroke="' + e + '" stroke-width="1.6"/>' +
     '<rect x="4" y="8" width="8" height="1.4" rx=".7" fill="#ffffff" opacity=".55"/><rect x="4" y="27" width="8" height="1.4" rx=".7" fill="#ffffff" opacity=".55"/></svg>';
-  return '<svg width="14" height="28" viewBox="0 0 14 28">' +
+  return '<svg width="16" height="28" viewBox="-1 0 16 28">' +
+    '<rect x="-.6" y="5" width="2" height="4" rx=".8" fill="#222"/><rect x="12.6" y="5" width="2" height="4" rx=".8" fill="#222"/>' +
+    '<rect x="-.6" y="19" width="2" height="4" rx=".8" fill="#222"/><rect x="12.6" y="19" width="2" height="4" rx=".8" fill="#222"/>' +
+    '<path d="M1.3 3.4 L-.8 2.4 M12.7 3.4 L14.8 2.4" stroke="#222" stroke-width="1.1" stroke-linecap="round"/>' +
     '<rect x="1.3" y="1" width="11.4" height="26" rx="3.2" fill="' + c + '" stroke="' + e + '" stroke-width="1.6"/>' +
+    '<rect x="4" y="12" width="6" height="4" rx="1" fill="#000" opacity=".18"/>' +
     '<rect x="3" y="2.6" width="8" height="3.4" rx="1.1" fill="' + glass + '"/>' +
     (type === 'D' ? '<rect x="1.3" y="13" width="11.4" height="2.6" fill="#d7261e"/>' : '') +
     '<rect x="3.6" y="9" width="6.8" height="1.2" rx=".6" fill="#ffffff" opacity=".55"/><rect x="3.6" y="19" width="6.8" height="1.2" rx=".6" fill="#ffffff" opacity=".55"/></svg>';
 }
+const busMini = rid => '<span class="bico">' + busSvg(busType(rid)) + '</span>';
 function busIcon(b, hd){
   const t = busType(b.route), big = t === 'T', w = big ? 16 : 14, h = big ? 40 : 28, box = h;
   return L.divIcon({className: 'bus', html: '<div style="width:' + box + 'px;height:' + box + 'px;display:grid;place-items:center;transform:rotate(' + Math.round(hd || 0) + 'deg)">' + busSvg(t, fresh(b)[0]) + '</div>', iconSize: [box, box], iconAnchor: [box / 2, box / 2]});
@@ -589,7 +623,7 @@ function draw(){
       : L.circleMarker(cur, {radius: filter ? (z >= 13 ? 8 : 6) : z >= 15 ? 7 : z >= 13 ? 5 : 3, color: (filter || z >= 15) ? fresh(b)[0] : '#0d1117', weight: (filter || z >= 15) ? 2.5 : 1, fillColor: r.color, fillOpacity: 1});
     m.bindPopup(() => popupHtml(b));
     if (isF) m.bindTooltip('📍 Siguiendo · ' + esc(r.short), {permanent: true, direction: 'top', offset: [0, -34], className: 'lbl flw', interactive: false});
-    else if (showLbl && nl < 300){ nl++; m.bindTooltip(esc(r.short), {permanent: true, direction: 'top', offset: [0, z >= 14 ? -16 : -8], className: 'lbl', interactive: false}); }
+    else if (showLbl && nl < 300){ nl++; m.bindTooltip(esc(r.short), {permanent: true, direction: 'top', offset: [0, z >= 14 ? -16 : -8], className: 'lbl t' + busType(b.route), interactive: false}); }
     busLayer.addLayer(m);
     if (id){ shown[id] = cur; live.push({id, b, m, cur, a: a0, d: d0}); }
   }
@@ -626,11 +660,28 @@ function visibleArea(){
   return L.latLngBounds(map.containerPointToLatLng([30, 120]), map.containerPointToLatLng([sz.x - 30, Math.max(140, sz.y - sheetH - 30)]));
 }
 let sheetOpen = false;
-function setSheet(open){
-  sheetOpen = open; $('sheet').classList.toggle('min', !open);
+function setSheet(open, full){
+  sheetOpen = open; const sh = $('sheet');
+  sh.classList.toggle('min', !open); sh.classList.toggle('full', !!(open && full));
+  sh.style.maxHeight = '';
   $('grabTxt').textContent = open ? '▼ Ocultar' : '▲ Ver buses y paraderos cerca';
 }
-$('grab').addEventListener('click', () => setSheet(!sheetOpen));
+// Panel de abajo: se arrastra con el dedo (como en Google Maps). Un toque abre o cierra.
+(() => {
+  const g = $('grab'), sh = $('sheet'); let y0 = null, h0 = 0, moved = false;
+  g.style.touchAction = 'none';
+  g.addEventListener('pointerdown', e => { y0 = e.clientY; h0 = sh.offsetHeight; moved = false; g.setPointerCapture(e.pointerId); sh.style.transition = 'none'; });
+  g.addEventListener('pointermove', e => {
+    if (y0 == null) return; const dy = y0 - e.clientY; if (Math.abs(dy) > 6) moved = true; if (!moved) return;
+    sh.classList.remove('min'); sh.style.maxHeight = Math.max(90, Math.min(innerHeight * .88, h0 + dy)) + 'px';
+  });
+  g.addEventListener('pointerup', () => {
+    if (y0 == null) return; y0 = null; sh.style.transition = '';
+    if (!moved){ setSheet(!sheetOpen); return; }
+    const h = sh.offsetHeight / innerHeight;
+    if (h < .22) setSheet(false); else if (h < .62) setSheet(true); else setSheet(true, true);
+  });
+})();
 
 // ---------- Ubicación ----------
 function dist(a, b, c, d){ const R = 6371000, r = Math.PI / 180; const x = (d - b) * r * Math.cos((a + c) / 2 * r), y = (c - a) * r; return Math.sqrt(x * x + y * y) * R; }
@@ -649,7 +700,7 @@ function showNearBuses(){
   const now = Date.now() / 1000;
   const near = buses.filter(b => !b.ts || now - b.ts < 600).map(b => [dist(me[0], me[1], b.lat, b.lon), b]).filter(x => x[0] < 1500).sort((a, b) => a[0] - b[0]).slice(0, 8);
   $('nearBus').innerHTML = near.length ? near.map(([d, b]) => { const r = busLabel(b);
-    return '<div class="row" data-lat="' + b.lat + '" data-lon="' + b.lon + '"><b><span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> ' + esc(r.long || '') + '</b><small>' + (d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1) + ' km') + '</small></div>'; }).join('')
+    return '<div class="row" data-lat="' + b.lat + '" data-lon="' + b.lon + '"><b>' + busMini(b.route) + '<span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> ' + esc(r.long || '') + '</b><small>' + (d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1) + ' km') + '</small></div>'; }).join('')
     : '<div class="muted">No hay buses a menos de 1,5 km ahora.</div>';
 }
 $('nearBus').addEventListener('click', e => { const r = e.target.closest('.row'); if (r){ setSheet(false); centerOn([+r.dataset.lat, +r.dataset.lon], 17); } });
@@ -795,6 +846,13 @@ async function drawRoute(){
     routeDirs.push({rid, d, color, to: last ? last[1] : ''});
     L.polyline(d.s, {color: '#ffffff', weight: 9, opacity: .7, interactive: false, pane: 'rutas', renderer: routeRenderer}).addTo(routeLayer);
     L.polyline(d.s, {color, weight: 5, opacity: .95, interactive: false, pane: 'rutas', renderer: routeRenderer}).addTo(routeLayer);
+    // flechitas que muestran el sentido del recorrido
+    const tot = d.c[d.c.length - 1], stepA = Math.max(300, tot / 60);
+    for (let a = stepA / 2; a < tot; a += stepA){
+      let i = 1; while (i < d.c.length - 1 && d.c[i] < a) i++;
+      const pt = pointAt(d, a), br = segBearing(d, i);
+      L.marker(pt, {pane: 'rutas', interactive: false, keyboard: false, icon: L.divIcon({className: '', html: '<div class="rarr" style="transform:rotate(' + Math.round(br) + 'deg);color:' + color + '">▲</div>', iconSize: [14, 14], iconAnchor: [7, 7]})}).addTo(routeLayer);
+    }
     for (const sid of d.p){ const st = stopById[sid]; if (st) L.circleMarker([st[2], st[3]], {radius: 4, color, weight: 2, fillColor: '#ffffff', fillOpacity: 1, pane: 'rutas', renderer: routeRenderer}).bindPopup('<b>' + esc(st[1]) + '</b><br><button class="pbtn" data-stop="' + esc(sid) + '">⏱ Ver qué buses vienen</button>').addTo(routeLayer); }
   });
   const lines = routeLayer.getLayers().filter(l => l instanceof L.Polyline);
@@ -836,9 +894,9 @@ function renderRoutePanel(){
   }).sort((x, y) => (x.toMe ?? 1e9) - (y.toMe ?? 1e9));
   const legend = routeDirs.map(rd => '<span style="display:inline-flex;align-items:center;gap:4px;margin-right:10px"><i style="width:18px;height:5px;border-radius:3px;background:' + rd.color + ';display:inline-block"></i>hacia ' + esc(rd.to) + '</span>').join('');
   $('routePanel').innerHTML = '<h3>' + esc(name) + ' · ' + list.length + ' buses en vía</h3>' + (legend ? '<div class="muted" style="margin-bottom:6px">' + legend + '</div>' : '') +
-    '<div class="list">' + (rows.map(x => '<div class="row" data-bus="' + esc(x.b.id || x.b.plate) + '" style="' + (x.col ? 'border-left:5px solid ' + x.col : '') + '"><b>' + fresh(x.b)[1] + ' <span class="tag" style="background:' + esc(x.r.color) + ';padding:2px 8px">' + esc(x.r.short) + '</span> ' + esc(x.r.long || '') +
+    '<div class="list">' + (rows.map(x => '<div class="row" data-bus="' + esc(x.b.id || x.b.plate) + '" style="' + (x.col ? 'border-left:5px solid ' + x.col : '') + '"><b>' + busMini(x.b.route) + fresh(x.b)[1] + ' <span class="tag" style="background:' + esc(x.r.color) + ';padding:2px 8px">' + esc(x.r.short) + '</span> ' + esc(x.r.long || '') +
       '<br><span class="muted">' + esc(x.where) + (x.b.plate ? ' · ' + esc(x.b.plate) : '') + '</span>' + delayHtml(x.b).replace('<br>', ' ') + '</b>' +
-      '<small>' + (x.toMe != null ? 'a su paradero<br><span class="eta">' + etaTxt(x.toMe) + '</span>' : '') + '</small></div>').join('') || '<div class="muted">No hay buses de esta ruta en vía ahora mismo.</div>') + '</div>';
+      '<small>' + (x.toMe != null ? 'a su paradero<br><span class="' + etaCls(x.toMe) + '">' + etaTxt(x.toMe) + '</span>' : '') + '</small></div>').join('') || '<div class="muted">No hay buses de esta ruta en vía ahora mismo.</div>') + '</div>';
 }
 $('routePanel').addEventListener('click', e => {
   const r = e.target.closest('[data-bus]'); if (!r) return;
@@ -1038,6 +1096,7 @@ async function arrivals(sid, onlyRoutes){
   for (const x of res) notePrediction(x, sid);
   return res;
 }
+const etaCls = m => m < 5 ? 'eta' : m < 12 ? 'eta mid' : 'eta far';
 const etaTxt = m => m < 1 ? 'llegando' : m < 60 ? Math.round(m) + ' min' : Math.floor(m / 60) + ' h ' + Math.round(m % 60) + ' min';
 const kmTxt = d => d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1) + ' km';
 
@@ -1061,8 +1120,8 @@ async function showStop(sid){
   const rows = list.filter(x => { const k = routeInfo(x.rid).short; seenR[k] = (seenR[k] || 0) + 1; return seenR[k] <= 2; }).slice(0, 10);
   $('stopEta').innerHTML = rows.length ? rows.map(x => { const r = busLabel(x.b), rg = routeInfo(x.rid);
     const dl = busDelay(x.b), dtx = dl != null && Math.abs(dl) >= 120 ? ' <span style="color:' + (dl > 0 ? 'var(--warn)' : 'var(--acc)') + '">' + (dl > 0 ? '+' : '−') + Math.round(Math.abs(dl) / 60) + ' min</span>' : '';
-    return '<div class="row" data-lat="' + x.b.lat + '" data-lon="' + x.b.lon + '"><b>' + fresh(x.b)[1] + ' <span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> <span class="muted">' + kmTxt(x.left) + (x.nStops ? ' · ' + x.nStops + ' paradas' : '') + '</span>' + dtx + '</b>' +
-      '<span><span class="eta">' + etaTxt(x.min) + '</span> <button class="mini" data-alarm="' + esc(sid) + '|' + esc(rg.short) + '|' + esc(r.short) + '">🔔</button> <button class="mini" data-leave="' + esc(sid) + '|' + esc(rg.short) + '|' + esc(r.short) + '">⏰</button></span></div>'; }).join('')
+    return '<div class="row" data-lat="' + x.b.lat + '" data-lon="' + x.b.lon + '"><b>' + busMini(x.rid) + '<span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> ' + fresh(x.b)[1] + ' <span class="muted">' + kmTxt(x.left) + (x.nStops ? ' · ' + x.nStops + ' paradas' : '') + '</span>' + dtx + '</b>' +
+      '<span><span class="' + etaCls(x.min) + '">' + etaTxt(x.min) + '</span> <button class="mini" data-alarm="' + esc(sid) + '|' + esc(rg.short) + '|' + esc(r.short) + '">🔔</button> <button class="mini" data-leave="' + esc(sid) + '|' + esc(rg.short) + '|' + esc(r.short) + '">⏰</button></span></div>'; }).join('')
     : '<div class="muted">No veo buses acercándose a este paradero ahora mismo.</div>';
 }
 $('stopClose').addEventListener('click', () => { openStop = null; $('stopDlg').close(); });
@@ -1317,7 +1376,7 @@ async function planTrip(dest){
       return (k ? '<div class="muted">🔁 Cambie de bus' + (o.tw > 30 ? ' (camine ' + kmTxt(o.tw) + ')' : '') + '</div>' : '') +
         '<div><span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> de <b>' + esc(a ? a[1] : '') + '</b> a <b>' + esc(b ? b[1] : '') + '</b> <span class="muted">(' + (l.i1 - l.i0) + ' paradas)</span></div>'; }).join('');
     const w0 = oWalk[o.legs[0].d.p[o.legs[0].i0]], last = o.legs[o.legs.length - 1], w1 = dWalk[last.d.p[last.i1]];
-    return '<div class="trip" data-plan="' + n + '"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + (o.legs.length === 1 ? 'Directo' : 'Con 1 trasbordo') + '</b><span class="eta">~' + etaTxt(tot) + '</span></div>' +
+    return '<div class="trip" data-plan="' + n + '"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + (o.legs.length === 1 ? 'Directo' : 'Con 1 trasbordo') + '</b><span class="' + etaCls(tot / 3) + '">~' + etaTxt(tot) + '</span></div>' +
       '<div class="muted">🚶 ' + kmTxt(w0) + ' hasta el paradero' + (o.next ? ' · el bus pasa en ' + etaTxt(o.next.min) : '') + '</div>' + steps +
       '<div class="muted">🚶 ' + kmTxt(w1) + ' hasta el destino</div><div class="muted" style="margin-top:4px">Toque para verlo en el mapa ›</div></div>';
   }).join('');
