@@ -66,6 +66,10 @@ dialog button.sec{background:var(--line)}
 #stopDlg{max-height:85vh;overflow:auto}
 .eta{font-weight:700;color:#7ee787;white-space:nowrap}
 .pbtn{background:var(--acc);border:0;color:#fff;border-radius:10px;padding:7px 12px;font-size:14px;margin-top:8px;cursor:pointer}
+.acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.acts .pbtn{margin-top:0;background:var(--card);color:var(--ink);border:1px solid var(--line)}
+#favs{display:flex;gap:6px;overflow-x:auto;margin-bottom:8px}#favs:empty{display:none}
+.fav{flex:none;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px 10px;font-size:13px;cursor:pointer;max-width:70vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
+.fav b{font-size:14px}
 .mini{background:var(--line);border:0;color:var(--ink);border-radius:8px;padding:4px 8px;font-size:13px;cursor:pointer}
 #alertBtn{display:none;width:auto;border-radius:22px;padding:0 12px;font-size:15px;font-weight:700;background:#3d2a00;border-color:var(--warn);color:#ffd27a}
 #alertDlg{max-height:80vh;overflow:auto}
@@ -83,6 +87,7 @@ dialog button.sec{background:var(--line)}
 </div>
 <div id="bars">
   <div class="bar alarm" id="alarmBar"><span id="alarmTxt"></span><button id="alarmOff">✕</button></div>
+  <div class="bar" id="destBar"><span id="destTxt"></span><button id="destOff">✕</button></div>
   <div class="bar" id="followBar"><span id="followTxt"></span><button id="followOff">Dejar de seguir</button></div>
 </div>
 <div class="side">
@@ -90,6 +95,7 @@ dialog button.sec{background:var(--line)}
 </div>
 <div class="sheet min" id="sheet">
   <div class="grab" id="grab"><span id="grabTxt">▲ Ver buses y paraderos cerca</span></div>
+  <div id="favs"></div>
   <div class="search">
     <input id="q" placeholder="Ruta (B12, 19-7) o paradero" autocomplete="off">
     <button id="clear">✕</button>
@@ -108,6 +114,12 @@ dialog button.sec{background:var(--line)}
   <div class="muted" id="stopCode"></div>
   <h3>Próximos buses</h3>
   <div class="list" id="stopEta"></div>
+  <div class="acts">
+    <button class="pbtn" id="favBtn">⭐ Guardar en favoritos</button>
+    <button class="pbtn" id="destBtn">🛎 Avisarme al bajarme aquí</button>
+    <button class="pbtn" id="goBtn">🧭 ¿Cómo llego aquí?</button>
+  </div>
+  <div id="goRes"></div>
   <h3>Rutas que paran aquí (toque una para verla)</h3>
   <div class="tags" id="stopRoutes"></div>
   <div><button class="sec" id="stopClose">Cerrar</button></div>
@@ -429,7 +441,7 @@ async function refresh(){
     buses = f.buses; feedTs = f.ts || Date.now() / 1000; lastErr = ''; setTimeout(showNearBuses, 0);
     for (const b of buses) if (pathSync[b.route] && pathSync[b.route].length) matchBus(b, pathSync[b.route]);
     buildTraffic(); checkLearned(); draw(); tick(); updateFollow(); checkAlarm(); if (openStop) showStop(openStop);
-    matchVisible();
+    matchVisible(); checkDest(); if (favs.length) updateFavs();
   } catch(e){
     lastErr = e.message || String(e);
     if (!buses.length) setStatus('bad', 'No se pudo leer TransMilenio · toque ⚙');
@@ -450,7 +462,7 @@ function popupHtml(b){
     (b.plate ? '<br><span class="muted">Placa ' + esc(b.plate) + '</span>' : '') +
     (age ? '<br><span class="muted">' + fresh(b)[1] + ' Reportó ' + age + ' · ' + fresh(b)[2] + '</span>' : '') +
     delayHtml(b) +
-    ((b.id || b.plate) ? '<br><button class="pbtn" data-follow="' + esc(b.id || b.plate) + '">📍 Seguir este bus</button>' : '');
+    ((b.id || b.plate) ? '<br><button class="pbtn" data-follow="' + esc(b.id || b.plate) + '">📍 Seguir este bus</button> <button class="pbtn" style="background:#25d366" data-share="' + esc(b.id || b.plate) + '">📲 Compartir</button>' : '');
 }
 
 // ---------- Movimiento suave ----------
@@ -578,7 +590,7 @@ $('me').addEventListener('click', () => {
   navigator.geolocation.watchPosition(p => {
     const first = !me;
     me = [p.coords.latitude, p.coords.longitude];
-    meLayer.clearLayers();
+    meLayer.clearLayers(); checkDest();
     L.circle(me, {radius: p.coords.accuracy, color: '#ffd54a', weight: 0, fillOpacity: .12}).addTo(meLayer);
     L.marker(me, {icon: L.divIcon({className: '', html: '<div class="yo"></div>', iconSize: [22, 22], iconAnchor: [11, 11]}), zIndexOffset: 1000}).bindTooltip('Usted está aquí').addTo(meLayer);
     // Al principio el celular da una ubicación aproximada y luego la afina: seguimos centrando mientras mejora
@@ -767,6 +779,13 @@ function travelMin(d, from, to, troncal, ownSpeed){
   return sec / 60;
 }
 
+// Cuántas paradas le faltan al bus antes de llegar
+function stopsBetween(d, from, to){
+  if (!d.pa) d.pa = d.p.map(sid => { const st = stopById[sid]; return st ? project(d, st[2], st[3]).along : -1; });
+  let n = 0; for (const a of d.pa) if (a > from + 30 && a < to - 30) n++;
+  return n;
+}
+
 // ---------- Precisión: la app aprende de sus errores ----------
 let learn = {T: 1, Z: 1, nT: 0, nZ: 0};
 try { Object.assign(learn, JSON.parse(localStorage.getItem('busLearn') || '{}')); } catch(e){}
@@ -867,8 +886,10 @@ async function arrivals(sid, onlyRoutes){
         if (!best || left < best.left) best = {left, d, from: ba, to: sp.along};
       }
       if (!best || best.left > 25000) continue;
-      const min = travelMin(best.d, best.from, best.to, troncal, b.speed) * learnK(troncal);
-      out.push({b, rid, left: best.left, min});
+      const nStops = stopsBetween(best.d, best.from, best.to);
+      const dwell = nStops * (troncal ? 25 : 10) / 60; // segundos que el bus se queda en cada parada
+      const min = (travelMin(best.d, best.from, best.to, troncal, b.speed) + dwell) * learnK(troncal);
+      out.push({b, rid, left: best.left, min, nStops});
     }
   }
   const res = out.sort((a, b) => a.min - b.min);
@@ -881,7 +902,8 @@ const kmTxt = d => d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1) + ' k
 let openStop = null;
 async function showStop(sid){
   const st = stopById[sid]; if (!st) return;
-  openStop = sid;
+  if (openStop !== sid) $('goRes').innerHTML = '';
+  openStop = sid; favLabel();
   $('stopName').textContent = st[1];
   $('stopCode').textContent = st[4] ? 'Código ' + st[4] : '';
   if (!$('stopDlg').open) $('stopDlg').showModal();
@@ -898,7 +920,7 @@ async function showStop(sid){
   const rows = list.filter(x => { const k = routeInfo(x.rid).short; seenR[k] = (seenR[k] || 0) + 1; return seenR[k] <= 2; }).slice(0, 10);
   $('stopEta').innerHTML = rows.length ? rows.map(x => { const r = busLabel(x.b), rg = routeInfo(x.rid);
     const dl = busDelay(x.b), dtx = dl != null && Math.abs(dl) >= 120 ? ' <span style="color:' + (dl > 0 ? 'var(--warn)' : 'var(--acc)') + '">' + (dl > 0 ? '+' : '−') + Math.round(Math.abs(dl) / 60) + ' min</span>' : '';
-    return '<div class="row" data-lat="' + x.b.lat + '" data-lon="' + x.b.lon + '"><b>' + fresh(x.b)[1] + ' <span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> <span class="muted">' + kmTxt(x.left) + '</span>' + dtx + '</b>' +
+    return '<div class="row" data-lat="' + x.b.lat + '" data-lon="' + x.b.lon + '"><b>' + fresh(x.b)[1] + ' <span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> <span class="muted">' + kmTxt(x.left) + (x.nStops ? ' · ' + x.nStops + ' paradas' : '') + '</span>' + dtx + '</b>' +
       '<span><span class="eta">' + etaTxt(x.min) + '</span> <button class="mini" data-alarm="' + esc(sid) + '|' + esc(rg.short) + '|' + esc(r.short) + '">🔔</button></span></div>'; }).join('')
     : '<div class="muted">No veo buses acercándose a este paradero ahora mismo.</div>';
 }
@@ -978,15 +1000,123 @@ setInterval(() => {
 // Botones dentro de ventanitas y listas
 document.addEventListener('click', e => {
   const f = e.target.closest('[data-follow]'); if (f){ e.preventDefault(); followBus(f.dataset.follow); return; }
+  const sh = e.target.closest('[data-share]'); if (sh){ e.preventDefault(); shareBus(sh.dataset.share); return; }
   const a = e.target.closest('[data-alarm]'); if (a){ e.preventDefault(); e.stopPropagation(); const [sid, short, label] = a.dataset.alarm.split('|'); setAlarm(sid, short, label); $('stopDlg').close(); return; }
   const r = e.target.closest('[data-route]'); if (r){ e.preventDefault(); $('stopDlg').close(); $('q').value = routeInfo(r.dataset.route.split(',')[0]).short; setFilter(r.dataset.route.split(',')); return; }
   const s = e.target.closest('[data-stop]'); if (s){ e.preventDefault(); e.stopPropagation(); map.closePopup(); if (s.dataset.lat){ setSheet(false); centerOn([+s.dataset.lat, +s.dataset.lon], 17); } showStop(s.dataset.stop); }
 }, true);
 
+// ---------- ⭐ Favoritos ----------
+let favs = []; try { favs = JSON.parse(localStorage.getItem('busFavs') || '[]'); } catch(e){}
+const saveFavs = () => { try { localStorage.setItem('busFavs', JSON.stringify(favs)); } catch(e){} };
+const favNext = {};
+function renderFavs(){
+  $('favs').innerHTML = favs.map(f => { const n = favNext[f.sid];
+    return '<button class="fav" data-stop="' + esc(f.sid) + '">⭐ <b>' + esc(f.name) + '</b>' + (n ? ' · ' + esc(n) : '') + '</button>'; }).join('');
+}
+let favBusy = false;
+async function updateFavs(){
+  if (favBusy) return; favBusy = true;
+  try {
+    for (const f of favs){
+      try { const l = await arrivals(f.sid); favNext[f.sid] = l.length ? l.slice(0, 2).map(x => busLabel(x.b).short + ' ' + etaTxt(x.min)).join(', ') : 'sin buses cerca'; } catch(e){}
+    }
+    renderFavs();
+  } finally { favBusy = false; }
+}
+$('favBtn').addEventListener('click', () => {
+  if (!openStop) return;
+  const i = favs.findIndex(f => f.sid === openStop);
+  if (i >= 0) favs.splice(i, 1);
+  else {
+    const st = stopById[openStop];
+    const name = (prompt('¿Cómo quiere llamar este paradero? (ej. Casa, Trabajo)', st[1]) || '').trim();
+    if (!name) return;
+    favs.push({sid: openStop, name: name.slice(0, 30)});
+  }
+  saveFavs(); renderFavs(); favLabel(); updateFavs();
+});
+function favLabel(){ $('favBtn').textContent = favs.some(f => f.sid === openStop) ? '⭐ Quitar de favoritos' : '⭐ Guardar en favoritos'; }
+
+// ---------- 🛎 Aviso al bajarse ----------
+let dest = null; try { dest = JSON.parse(localStorage.getItem('busDest') || 'null'); } catch(e){}
+let destRang = false;
+$('destBtn').addEventListener('click', () => {
+  const st = stopById[openStop]; if (!st) return;
+  dest = {sid: openStop, name: st[1]}; destRang = false;
+  try { localStorage.setItem('busDest', JSON.stringify(dest)); } catch(e){}
+  if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+  $('stopDlg').close(); checkDest();
+});
+$('destOff').addEventListener('click', () => { dest = null; try { localStorage.removeItem('busDest'); } catch(e){} checkDest(); });
+function checkDest(){
+  if (!dest){ $('destBar').className = 'bar'; return; }
+  const st = stopById[dest.sid]; if (!st){ $('destBar').className = 'bar'; return; }
+  if (!me){ $('destTxt').textContent = '🛎 Le aviso al llegar a ' + dest.name + ' (esperando GPS…)'; $('destBar').className = 'bar alarm on'; return; }
+  const d = dist(me[0], me[1], st[2], st[3]);
+  const near = d < 450;
+  $('destTxt').textContent = near ? '🛎 ¡Prepárese! Ya va llegando a ' + dest.name + ' (' + kmTxt(d) + ')' : '🛎 Le aviso al llegar a ' + dest.name + ' · faltan ' + kmTxt(d);
+  $('destBar').className = 'bar alarm on' + (near ? ' ring' : '');
+  if (near && !destRang){
+    destRang = true;
+    try { navigator.vibrate && navigator.vibrate([600, 200, 600, 200, 900]); } catch(e){}
+    beep(); setTimeout(beep, 1200);
+    try { if ('Notification' in window && Notification.permission === 'granted') new Notification('¡Bájese pronto!', {body: 'Ya va llegando a ' + dest.name + '.', icon: 'icon-192.png', tag: 'dest', requireInteraction: true}); } catch(e){}
+  }
+}
+
+// ---------- 🧭 ¿Cómo llego? (rutas directas desde un paradero cerca de usted) ----------
+$('goBtn').addEventListener('click', async () => {
+  const sid = openStop, st = stopById[sid]; if (!st) return;
+  if (!me){ $('goRes').innerHTML = '<div class="muted">Necesito su ubicación: toque ◎ y vuelva a intentar.</div>'; return; }
+  $('goRes').innerHTML = '<div class="muted">Buscando rutas…</div>';
+  const destR = stopRoutes[sid] || [];
+  const near = stops.map(s => [dist(me[0], me[1], s[2], s[3]), s]).filter(x => x[0] < 800).sort((a, b) => a[0] - b[0]).slice(0, 40);
+  const opts = {};
+  for (const rid of destR){
+    const ds = await loadPath(rid);
+    for (const d of ds){
+      const iDest = d.p.indexOf(sid); if (iDest < 0) continue;
+      for (const [walk, o] of near){
+        const iO = d.p.indexOf(o[0]);
+        if (iO < 0 || iO >= iDest) continue;
+        const k = routeInfo(rid).short;
+        if (!opts[k] || walk < opts[k].walk) opts[k] = {rid, walk, o, stopsN: iDest - iO};
+        break;
+      }
+    }
+  }
+  const list = Object.values(opts).sort((a, b) => a.walk - b.walk).slice(0, 6);
+  if (!list.length){ $('goRes').innerHTML = '<div class="muted">No encontré una ruta directa desde un paradero a menos de 800 m de usted. Puede que toque hacer trasbordo.</div>'; return; }
+  for (const x of list){ const a = await arrivals(x.o[0], [x.rid]); x.next = a[0]; }
+  $('goRes').innerHTML = '<h3>Rutas directas</h3><div class="list">' + list.map(x => { const r = routeInfo(x.rid);
+    return '<div class="row" data-stop="' + esc(x.o[0]) + '" data-lat="' + x.o[2] + '" data-lon="' + x.o[3] + '"><b><span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> desde ' + esc(x.o[1]) + '<br><span class="muted">🚶 ' + kmTxt(x.walk) + ' caminando · ' + x.stopsN + ' paradas</span></b><small>' + (x.next ? 'pasa en <span class="eta">' + etaTxt(x.next.min) + '</span>' : 'sin bus cerca') + '</small></div>'; }).join('') + '</div>';
+});
+
+// ---------- 📲 Compartir un bus ----------
+function shareBus(id){
+  const b = buses.find(x => (x.id || x.plate) === id); if (!b) return;
+  const r = busLabel(b);
+  const url = location.origin + location.pathname + '?seguir=' + encodeURIComponent(id) + '&ruta=' + encodeURIComponent(b.route);
+  const text = 'Mire por dónde va el bus ' + r.short + (b.plate ? ' (placa ' + b.plate + ')' : '') + ' en vivo: ' + url;
+  if (navigator.share) navigator.share({title: 'Bus ' + r.short, text, url}).catch(() => {});
+  else window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+}
+const qs = new URLSearchParams(location.search);
+if (qs.get('seguir')){
+  const fid = qs.get('seguir'), frid = qs.get('ruta');
+  if (frid) filter = [frid];
+  userMoved = true;
+  let tries = 0;
+  const tryFollow = () => { if (buses.some(x => (x.id || x.plate) === fid)) followBus(fid); else if (++tries < 15) setTimeout(tryFollow, 2000); };
+  setTimeout(tryFollow, 1500);
+}
+
 // ---------- Arranque ----------
 dataReady.then(() => { search(); showNear(); });
 // Pide la ubicación apenas abre la app
 setTimeout(() => $('me').click(), 300);
+renderFavs(); checkDest();
 refresh();
 setInterval(refresh, POLL);
 dataReady.then(loadAlerts); setInterval(loadAlerts, 120000);
