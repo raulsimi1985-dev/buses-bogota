@@ -58,6 +58,11 @@ dialog input{width:100%;background:var(--bg);border:1px solid var(--line);color:
 dialog button{background:var(--acc);border:0;color:#fff;border-radius:10px;padding:10px 16px;font-size:15px;margin-top:8px}
 dialog button.sec{background:var(--line)}
 .bus svg{display:block;filter:drop-shadow(0 1px 1px #000)}
+.fring{width:66px;height:66px;border-radius:50%;display:grid;place-items:center;background:rgba(255,213,74,.28);box-shadow:0 0 0 3px #ffd54a,0 0 18px 4px rgba(255,213,74,.8);animation:fpulse 1.4s ease-in-out infinite}
+@keyframes fpulse{0%,100%{box-shadow:0 0 0 3px #ffd54a,0 0 10px 2px rgba(255,213,74,.6)}50%{box-shadow:0 0 0 5px #ffd54a,0 0 26px 10px rgba(255,213,74,.9)}}
+.lbl.flw{background:#ffd54a;color:#111;font-size:13px;padding:3px 8px;border-radius:8px}
+#followBar{border-color:#ffd54a;border-width:2px}
+#followBar button.go{background:#ffd54a;color:#111;font-weight:700}
 #bars{position:fixed;top:62px;left:10px;right:10px;z-index:1000;display:flex;flex-direction:column;gap:6px}
 .bar{display:none;align-items:center;gap:8px;background:var(--glass);border:1px solid var(--line);border-radius:14px;padding:8px 8px 8px 12px;font-size:14px}
 .bar.on{display:flex}.bar span{flex:1;min-width:0}
@@ -97,7 +102,7 @@ body.big .lbl{font-size:14px}body.big .leaflet-popup-content{font-size:17px}body
   <div class="bar alarm" id="alarmBar"><span id="alarmTxt"></span><button id="alarmOff">✕</button></div>
   <div class="bar" id="tripBar"><span id="tripTxt"></span><button id="tripOff">✕</button></div>
   <div class="bar" id="destBar"><span id="destTxt"></span><button id="destOff">✕</button></div>
-  <div class="bar" id="followBar"><span id="followTxt"></span><button id="followOff">Dejar de seguir</button></div>
+  <div class="bar" id="followBar"><span id="followTxt"></span><button class="go" id="followGo">Ver bus</button><button id="followOff">✕</button></div>
 </div>
 <div class="side">
   <button class="btn" id="trafficBtn" title="Mapa del trancón">🚦</button>
@@ -487,6 +492,9 @@ function tick(){
 async function refresh(){
   try {
     const f = await getFeed();
+    if (followId && followRoute && googleMode && !f.buses.some(x => (x.id || x.plate) === followId)){
+      try { const extra = await routeBuses([followRoute]); const fb = extra.find(x => (x.id || x.plate) === followId); if (fb) f.buses.push(fb); } catch(e){}
+    }
     updateTrack(f.buses);
     buses = f.buses; feedTs = f.ts || Date.now() / 1000; lastErr = ''; setTimeout(showNearBuses, 0);
     for (const b of buses) if (pathSync[b.route] && pathSync[b.route].length) matchBus(b, pathSync[b.route]);
@@ -513,7 +521,7 @@ function popupHtml(b){
     (b.plate ? '<br><span class="muted">Placa ' + esc(b.plate) + '</span>' : '') +
     (age ? '<br><span class="muted">' + fresh(b)[1] + ' Reportó ' + age + ' · ' + fresh(b)[2] + '</span>' : '') +
     delayHtml(b) +
-    ((b.id || b.plate) ? '<br><button class="pbtn" data-follow="' + esc(b.id || b.plate) + '">📍 Seguir este bus</button> <button class="pbtn" style="background:#25d366" data-share="' + esc(b.id || b.plate) + '">📲 Compartir</button>' : '');
+    ((b.id || b.plate) ? '<br><button class="pbtn" data-follow="' + esc(b.id || b.plate) + '">' + (followId === (b.id || b.plate) ? '✋ Dejar de seguir' : '📍 Seguir este bus') + '</button> <button class="pbtn" style="background:#25d366" data-share="' + esc(b.id || b.plate) + '">📲 Compartir</button>' : '');
 }
 
 // ---------- Movimiento suave ----------
@@ -551,6 +559,7 @@ function draw(){
   busLayer.clearLayers(); lblLayer.clearLayers(); live = [];
   const z = map.getZoom(), bounds = map.getBounds().pad(0.2);
   const list = visibleBuses();
+  if (followId){ const fb = buses.find(x => (x.id || x.plate) === followId); if (fb && !list.includes(fb)) list.push(fb); }
   const showLbl = z >= 15 || (filter && list.length < 60);
   let nl = 0;
   for (const b of list){
@@ -561,11 +570,15 @@ function draw(){
     if (b.m && oa && oa.d === b.m.d && Math.abs(projAlong(b) - oa.a) < 3000){ a0 = oa.a; d0 = oa.d; cur = pointAt(oa.d, oa.a); }
     else if (b.m){ a0 = projAlong(b); d0 = b.m.d; }
     const hd = headingOf(b);
-    const m = z >= 14
+    const isF = followId && id === followId;
+    const m = isF
+      ? L.marker(cur, {icon: L.divIcon({className: 'bus', html: '<div class="fring"><div style="transform:rotate(' + Math.round(hd || 0) + 'deg) scale(1.35)">' + busSvg(busType(b.route), '#ffd54a') + '</div></div>', iconSize: [66, 66], iconAnchor: [33, 33]}), zIndexOffset: 3000})
+      : z >= 14
       ? L.marker(cur, {icon: busIcon(b, hd)})
       : L.circleMarker(cur, {radius: filter ? (z >= 13 ? 8 : 6) : z >= 15 ? 7 : z >= 13 ? 5 : 3, color: (filter || z >= 15) ? fresh(b)[0] : '#0d1117', weight: (filter || z >= 15) ? 2.5 : 1, fillColor: r.color, fillOpacity: 1});
     m.bindPopup(() => popupHtml(b));
-    if (showLbl && nl < 300){ nl++; m.bindTooltip(esc(r.short), {permanent: true, direction: 'top', offset: [0, z >= 14 ? -16 : -8], className: 'lbl', interactive: false}); }
+    if (isF) m.bindTooltip('📍 Siguiendo · ' + esc(r.short), {permanent: true, direction: 'top', offset: [0, -34], className: 'lbl flw', interactive: false});
+    else if (showLbl && nl < 300){ nl++; m.bindTooltip(esc(r.short), {permanent: true, direction: 'top', offset: [0, z >= 14 ? -16 : -8], className: 'lbl', interactive: false}); }
     busLayer.addLayer(m);
     if (id){ shown[id] = cur; live.push({id, b, m, cur, a: a0, d: d0}); }
   }
@@ -631,7 +644,7 @@ function showNearBuses(){
 $('nearBus').addEventListener('click', e => { const r = e.target.closest('.row'); if (r){ setSheet(false); centerOn([+r.dataset.lat, +r.dataset.lon], 17); } });
 
 let watching = false, follow = true, locStart = 0, bestAcc = 9999, userMoved = false;
-map.on('dragstart', () => { userMoved = true; if (followId) { followId = null; updateFollow(); } });
+map.on('dragstart', () => { userMoved = true; followPaused = true; }); // mover el mapa no deja de seguir el bus: solo deja de centrarlo
 $('me').addEventListener('click', () => {
   follow = true; if (userMoved && googleMode){ userMoved = false; setTimeout(refresh, 100); } userMoved = false;
   if (me) centerOn(me, Math.max(map.getZoom(), 16));
@@ -1089,24 +1102,32 @@ async function checkAlarm(){
 }
 
 // ---------- Seguir un bus ----------
-let followId = null;
+let followId = null, followRoute = null, followPaused = false;
+try { const f = JSON.parse(localStorage.getItem('busFollow') || 'null'); if (f){ followId = f.id; followRoute = f.route; } } catch(e){}
 function followBus(id){
-  followId = id; map.closePopup();
   const b = buses.find(x => (x.id || x.plate) === id);
-  if (b) centerOn(predict(b), Math.max(map.getZoom(), 16));
-  updateFollow();
+  if (followId === id){ followId = null; followRoute = null; }
+  else { followId = id; followRoute = b ? b.route : followRoute; }
+  try { localStorage.setItem('busFollow', JSON.stringify(followId ? {id: followId, route: followRoute} : null)); } catch(e){}
+  map.closePopup();
+  followPaused = false;
+  if (followId && b) centerOn(predict(b), Math.max(map.getZoom(), 16));
+  draw(); updateFollow();
 }
 function updateFollow(){
   if (!followId){ $('followBar').className = 'bar'; return; }
   const b = buses.find(x => (x.id || x.plate) === followId);
-  if (!b){ $('followTxt').textContent = '📍 El bus que seguía dejó de reportar.'; $('followBar').className = 'bar on'; return; }
+  if (!b){ $('followTxt').textContent = '📍 Buscando el bus que sigue…'; $('followBar').className = 'bar on'; return; }
   const r = busLabel(b), st = b.stop && stopById[b.stop];
-  $('followTxt').textContent = '📍 Siguiendo ' + r.short + (b.plate ? ' · ' + b.plate : '') + (st ? ' · va por ' + st[1] : '');
+  let nx = '';
+  if (b.m){ const d = b.m.d, a = projAlong(b); if (!d.pa) stopsBetween(d, 0, 0); const i = d.pa.findIndex(x => x > a + 20); if (i >= 0 && stopById[d.p[i]]) nx = ' · próxima: ' + stopById[d.p[i]][1]; }
+  $('followTxt').textContent = '📍 Siguiendo ' + r.short + (b.plate ? ' (' + b.plate + ')' : '') + (nx || (st ? ' · va por ' + st[1] : ''));
   $('followBar').className = 'bar on';
 }
-$('followOff').addEventListener('click', () => { followId = null; updateFollow(); });
+$('followOff').addEventListener('click', () => { followId = null; followRoute = null; try { localStorage.removeItem('busFollow'); } catch(e){} draw(); updateFollow(); });
+$('followGo').addEventListener('click', () => { const it = live.find(x => x.id === followId), b = buses.find(x => (x.id || x.plate) === followId); const pos = it ? it.cur : b ? predict(b) : null; if (pos){ followPaused = false; centerOn(pos, Math.max(map.getZoom(), 16)); } });
 setInterval(() => {
-  if (!followId || document.hidden) return;
+  if (!followId || followPaused || document.hidden) return;
   const it = live.find(x => x.id === followId);
   const b = it ? null : buses.find(x => (x.id || x.plate) === followId);
   const pos = it ? it.cur : b ? predict(b) : null;
@@ -1196,7 +1217,7 @@ if (qs.get('seguir')){
   if (frid) filter = [frid];
   userMoved = true;
   let tries = 0;
-  const tryFollow = () => { if (buses.some(x => (x.id || x.plate) === fid)) followBus(fid); else if (++tries < 15) setTimeout(tryFollow, 2000); };
+  const tryFollow = () => { if (buses.some(x => (x.id || x.plate) === fid)){ if (followId !== fid) followBus(fid); else { followPaused = false; draw(); updateFollow(); } } else if (++tries < 15) setTimeout(tryFollow, 2000); };
   setTimeout(tryFollow, 1500);
 }
 
