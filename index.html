@@ -166,6 +166,29 @@ const dataReady = Promise.all([
   for (const x of stops) stopById[x[0]] = x;
 });
 
+// Rutas dobles (ej. CB118 = "B118 San Cristóbal Norte || C118 Suba Berlín"):
+// según el sentido en que va el bus, mostramos el código real (B118 o C118) y su destino.
+const wordsOf = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter(w => w.length > 2);
+function busLabel(b){
+  const r = routeInfo(b.route);
+  if (!r.long || !r.long.includes('||')) return r;
+  const parts = r.long.split('||').map(x => x.trim()).filter(Boolean).map(x => { const m = x.match(/^(\S+)\s+(.*)$/); return m ? {code: m[1], dest: m[2]} : {code: x, dest: ''}; });
+  if (parts.length < 2) return r;
+  let pick = null;
+  if (b.m){
+    const d = b.m.d, last = d.p.length && stopById[d.p[d.p.length - 1]];
+    const hint = wordsOf((d.h || '') + ' ' + (last ? last[1] : ''));
+    let best = 0;
+    for (const p of parts){
+      if (d.h && d.h.toUpperCase().includes(p.code.toUpperCase())){ pick = p; break; }
+      const sc = wordsOf(p.dest).filter(w => hint.includes(w)).length;
+      if (sc > best){ best = sc; pick = p; }
+    }
+  }
+  if (!pick) return r; // todavía no sabemos el sentido: dejamos el nombre doble
+  return {short: pick.code, long: pick.dest, color: r.color};
+}
+
 function routeInfo(id){
   const r = routes[id];
   if (!r) return {short: id || '?', long: '', color: '#58a6ff'};
@@ -418,7 +441,7 @@ function alive(b){ return !b.ts || Date.now() / 1000 - b.ts < 600; }
 function visibleBuses(){ return buses.filter(b => alive(b) && (!filter || filter.includes(b.route))); }
 
 function popupHtml(b){
-  const r = routeInfo(b.route);
+  const r = busLabel(b);
   const st = b.stop && stopById[b.stop];
   const age = b.ts ? ago(Date.now() / 1000 - b.ts) : '';
   return '<b style="font-size:16px">' + esc(r.short) + '</b>' + (r.long ? '<br>' + esc(r.long) : '') +
@@ -469,7 +492,7 @@ function draw(){
   let nl = 0;
   for (const b of list){
     if (!bounds.contains([b.lat, b.lon])) continue;
-    const r = routeInfo(b.route), id = b.id || b.plate;
+    const r = busLabel(b), id = b.id || b.plate;
     const tg = predict(b), oa = id && shownA[id];
     let cur = tg.slice(), a0 = null, d0 = null;
     if (b.m && oa && oa.d === b.m.d && Math.abs(projAlong(b) - oa.a) < 3000){ a0 = oa.a; d0 = oa.d; cur = pointAt(oa.d, oa.a); }
@@ -538,7 +561,7 @@ function showNearBuses(){
   if (!me) return;
   const now = Date.now() / 1000;
   const near = buses.filter(b => !b.ts || now - b.ts < 600).map(b => [dist(me[0], me[1], b.lat, b.lon), b]).filter(x => x[0] < 1500).sort((a, b) => a[0] - b[0]).slice(0, 8);
-  $('nearBus').innerHTML = near.length ? near.map(([d, b]) => { const r = routeInfo(b.route);
+  $('nearBus').innerHTML = near.length ? near.map(([d, b]) => { const r = busLabel(b);
     return '<div class="row" data-lat="' + b.lat + '" data-lon="' + b.lon + '"><b><span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> ' + esc(r.long || '') + '</b><small>' + (d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1) + ' km') + '</small></div>'; }).join('')
     : '<div class="muted">No hay buses a menos de 1,5 km ahora.</div>';
 }
@@ -873,10 +896,10 @@ async function showStop(sid){
   if (openStop !== sid) return;
   const seenR = {};
   const rows = list.filter(x => { const k = routeInfo(x.rid).short; seenR[k] = (seenR[k] || 0) + 1; return seenR[k] <= 2; }).slice(0, 10);
-  $('stopEta').innerHTML = rows.length ? rows.map(x => { const r = routeInfo(x.rid);
+  $('stopEta').innerHTML = rows.length ? rows.map(x => { const r = busLabel(x.b), rg = routeInfo(x.rid);
     const dl = busDelay(x.b), dtx = dl != null && Math.abs(dl) >= 120 ? ' <span style="color:' + (dl > 0 ? 'var(--warn)' : 'var(--acc)') + '">' + (dl > 0 ? '+' : '−') + Math.round(Math.abs(dl) / 60) + ' min</span>' : '';
     return '<div class="row" data-lat="' + x.b.lat + '" data-lon="' + x.b.lon + '"><b>' + fresh(x.b)[1] + ' <span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> <span class="muted">' + kmTxt(x.left) + '</span>' + dtx + '</b>' +
-      '<span><span class="eta">' + etaTxt(x.min) + '</span> <button class="mini" data-alarm="' + esc(sid) + '|' + esc(r.short) + '">🔔</button></span></div>'; }).join('')
+      '<span><span class="eta">' + etaTxt(x.min) + '</span> <button class="mini" data-alarm="' + esc(sid) + '|' + esc(rg.short) + '|' + esc(r.short) + '">🔔</button></span></div>'; }).join('')
     : '<div class="muted">No veo buses acercándose a este paradero ahora mismo.</div>';
 }
 $('stopClose').addEventListener('click', () => { openStop = null; $('stopDlg').close(); });
@@ -898,9 +921,9 @@ function beep(){
     [0, .35, .7].forEach(t => { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = 880; o.connect(g); g.connect(ac.destination); g.gain.setValueAtTime(.3, ac.currentTime + t); g.gain.exponentialRampToValueAtTime(.001, ac.currentTime + t + .3); o.start(ac.currentTime + t); o.stop(ac.currentTime + t + .3); });
   } catch(e){}
 }
-function setAlarm(sid, short){
+function setAlarm(sid, short, label){
   const st = stopById[sid]; if (!st) return;
-  alarm = {sid, short, name: st[1], min: 4};
+  alarm = {sid, short, label: label || short, name: st[1], min: 4};
   try { localStorage.setItem('busAlarm', JSON.stringify(alarm)); } catch(e){}
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
   checkAlarm();
@@ -911,7 +934,7 @@ async function checkAlarm(){
   const rids = (stopRoutes[alarm.sid] || []).filter(r => routeInfo(r).short === alarm.short);
   const list = await arrivals(alarm.sid, rids);
   const next = list[0];
-  let txt = '🔔 ' + alarm.short + ' → ' + alarm.name + ': ';
+  let txt = '🔔 ' + (alarm.label || alarm.short) + ' → ' + alarm.name + ': ';
   txt += next ? 'llega en ' + etaTxt(next.min) + ' (' + kmTxt(next.left) + ')' : 'esperando que se acerque uno…';
   $('alarmTxt').textContent = txt;
   const ring = next && next.min <= alarm.min;
@@ -922,7 +945,7 @@ async function checkAlarm(){
       rang[id] = 1;
       try { navigator.vibrate && navigator.vibrate([400, 200, 400, 200, 600]); } catch(e){}
       beep();
-      try { if ('Notification' in window && Notification.permission === 'granted') new Notification('¡Ya viene su ' + alarm.short + '!', {body: 'Llega a ' + alarm.name + ' en ' + etaTxt(next.min) + '.', icon: 'icon-192.png', tag: 'bus'}); } catch(e){}
+      try { if ('Notification' in window && Notification.permission === 'granted') new Notification('¡Ya viene su ' + (alarm.label || alarm.short) + '!', {body: 'Llega a ' + alarm.name + ' en ' + etaTxt(next.min) + '.', icon: 'icon-192.png', tag: 'bus'}); } catch(e){}
     }
   }
 }
@@ -939,7 +962,7 @@ function updateFollow(){
   if (!followId){ $('followBar').className = 'bar'; return; }
   const b = buses.find(x => (x.id || x.plate) === followId);
   if (!b){ $('followTxt').textContent = '📍 El bus que seguía dejó de reportar.'; $('followBar').className = 'bar on'; return; }
-  const r = routeInfo(b.route), st = b.stop && stopById[b.stop];
+  const r = busLabel(b), st = b.stop && stopById[b.stop];
   $('followTxt').textContent = '📍 Siguiendo ' + r.short + (b.plate ? ' · ' + b.plate : '') + (st ? ' · va por ' + st[1] : '');
   $('followBar').className = 'bar on';
 }
@@ -955,7 +978,7 @@ setInterval(() => {
 // Botones dentro de ventanitas y listas
 document.addEventListener('click', e => {
   const f = e.target.closest('[data-follow]'); if (f){ e.preventDefault(); followBus(f.dataset.follow); return; }
-  const a = e.target.closest('[data-alarm]'); if (a){ e.preventDefault(); e.stopPropagation(); const [sid, short] = a.dataset.alarm.split('|'); setAlarm(sid, short); $('stopDlg').close(); return; }
+  const a = e.target.closest('[data-alarm]'); if (a){ e.preventDefault(); e.stopPropagation(); const [sid, short, label] = a.dataset.alarm.split('|'); setAlarm(sid, short, label); $('stopDlg').close(); return; }
   const r = e.target.closest('[data-route]'); if (r){ e.preventDefault(); $('stopDlg').close(); $('q').value = routeInfo(r.dataset.route.split(',')[0]).short; setFilter(r.dataset.route.split(',')); return; }
   const s = e.target.closest('[data-stop]'); if (s){ e.preventDefault(); e.stopPropagation(); map.closePopup(); if (s.dataset.lat){ setSheet(false); centerOn([+s.dataset.lat, +s.dataset.lon], 17); } showStop(s.dataset.stop); }
 }, true);

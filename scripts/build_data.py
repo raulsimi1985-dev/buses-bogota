@@ -62,7 +62,7 @@ def simplify(pts, tol=0.00008):
 def build_paths(z, stop_pos):
     trips = {}
     for t in stream(z, "trips.txt"):
-        trips[t["trip_id"]] = (t["route_id"], (t.get("direction_id") or "0").strip() or "0", (t.get("shape_id") or "").strip())
+        trips[t["trip_id"]] = (t["route_id"], (t.get("direction_id") or "0").strip() or "0", (t.get("shape_id") or "").strip(), (t.get("trip_headsign") or "").strip())
     count = {}
     for st in stream(z, "stop_times.txt"):
         tid = st["trip_id"]
@@ -71,7 +71,7 @@ def build_paths(z, stop_pos):
     for tid, n in count.items():
         if tid not in trips:
             continue
-        rid, d, _ = trips[tid]
+        rid, d = trips[tid][0], trips[tid][1]
         k = (rid, d)
         if k not in best or n > best[k][1]:
             best[k] = (tid, n)
@@ -103,7 +103,7 @@ def build_paths(z, stop_pos):
             line = [stop_pos[s] for s in stops_ if s in stop_pos]
         if len(line) < 2:
             continue
-        per_route.setdefault(rid, []).append({"d": d, "s": simplify(line), "p": stops_})
+        per_route.setdefault(rid, []).append({"d": d, "h": trips[tid][3], "s": simplify(line), "p": stops_})
         for s in stops_:
             stop_routes.setdefault(s, set()).add(rid)
     return per_route, {k: sorted(v) for k, v in stop_routes.items()}
