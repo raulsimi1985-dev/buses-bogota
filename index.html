@@ -165,6 +165,7 @@ const enc = u => encodeURIComponent(u);
 function sources(){
   const list = [];
   const own = (store.get('proxy') || '').trim();
+  list.push({name: 'Servidor Cloudflare', url: u => 'https://radar.raul-dd4.workers.dev/?u=' + enc(u)});
   if (own) list.push({name: 'Su intermediario', url: u => own.includes('{url}') ? own.replace('{url}', enc(u)) : own + (own.includes('?') ? '&' : '?') + 't=' + Date.now()});
   if (!location.hostname.endsWith('github.io')) list.push({name: 'Servidor propio', url: () => 'api/positions?t=' + Date.now()});
   list.push({name: 'Directo', url: u => u});
