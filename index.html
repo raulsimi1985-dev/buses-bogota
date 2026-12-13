@@ -10,17 +10,23 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
-:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#e6edf3;--mute:#8b949e;--acc:#2ea043;--warn:#d29922;--bad:#f85149}
+:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#e6edf3;--mute:#8b949e;--acc:#2ea043;--warn:#d29922;--bad:#f85149;--glass:rgba(13,17,23,.92);--ring:#3d2a00}
+/* Modo día (de 6 a. m. a 6 p. m.) */
+body.day{--bg:#ffffff;--card:#f3f5f7;--line:#d0d7de;--ink:#1f2328;--mute:#59636e;--glass:rgba(255,255,255,.95);--ring:#fff1c2}
+body.day .sheet{box-shadow:0 -4px 16px rgba(0,0,0,.12)}
+body.day #alertBtn{background:#fff1c2;color:#7a4b00}
+body.day .yo{background:#f5b700;border-color:#1f2328}
+body.day .chip,body.day .btn,body.day .bar{box-shadow:0 2px 8px rgba(0,0,0,.15)}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,Roboto,sans-serif}
-#map{position:fixed;inset:0;background:#0d1117}
-.dark-tiles{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6)}
+#map{position:fixed;inset:0;background:var(--bg)}
+body:not(.day) .dark-tiles{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6)}
 .top{position:fixed;top:10px;left:10px;right:10px;z-index:1000;display:flex;gap:8px;align-items:center}
-.chip{background:rgba(13,17,23,.92);border:1px solid var(--line);border-radius:22px;padding:8px 14px;font-size:14px;display:flex;align-items:center;gap:8px;flex:1;min-width:0}
+.chip{background:var(--glass);border:1px solid var(--line);border-radius:22px;padding:8px 14px;font-size:14px;display:flex;align-items:center;gap:8px;flex:1;min-width:0}
 .chip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dot{width:10px;height:10px;border-radius:50%;background:var(--mute);flex:none}
 .dot.ok{background:var(--acc)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
-.btn{background:rgba(13,17,23,.92);border:1px solid var(--line);color:var(--ink);border-radius:50%;width:44px;height:44px;font-size:20px;display:grid;place-items:center;flex:none;cursor:pointer}
+.btn{background:var(--glass);border:1px solid var(--line);color:var(--ink);border-radius:50%;width:44px;height:44px;font-size:20px;display:grid;place-items:center;flex:none;cursor:pointer}
 .side{position:fixed;right:10px;bottom:calc(var(--sheet,190px) + 12px);z-index:1000;display:flex;flex-direction:column;gap:8px}
 .sheet{position:fixed;left:0;right:0;bottom:0;z-index:1001;background:var(--bg);border-top:1px solid var(--line);border-radius:18px 18px 0 0;padding:10px 14px calc(12px + env(safe-area-inset-bottom));max-height:55vh;overflow:auto}
 .grab{display:flex;flex-direction:column;align-items:center;gap:4px;margin:-4px 0 8px;cursor:pointer;color:var(--mute);font-size:13px;user-select:none}
@@ -45,7 +51,7 @@ h3{font-size:13px;color:var(--mute);font-weight:600;margin:14px 0 6px}
 .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--card);color:var(--ink)}
 .leaflet-popup-content{margin:12px 14px;font-size:14px}
 .leaflet-container a.leaflet-popup-close-button{color:var(--mute)}
-.leaflet-control-attribution{background:rgba(13,17,23,.7)!important;color:var(--mute)!important;font-size:10px}
+.leaflet-control-attribution{background:var(--glass)!important;color:var(--mute)!important;font-size:10px}
 .leaflet-control-attribution a{color:var(--mute)!important}
 dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;max-width:420px;width:calc(100% - 32px)}
 dialog input{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:10px;font-size:16px;margin:6px 0}
@@ -53,10 +59,10 @@ dialog button{background:var(--acc);border:0;color:#fff;border-radius:10px;paddi
 dialog button.sec{background:var(--line)}
 .bus svg{display:block;filter:drop-shadow(0 1px 1px #000)}
 #bars{position:fixed;top:62px;left:10px;right:10px;z-index:1000;display:flex;flex-direction:column;gap:6px}
-.bar{display:none;align-items:center;gap:8px;background:rgba(13,17,23,.95);border:1px solid var(--line);border-radius:14px;padding:8px 8px 8px 12px;font-size:14px}
+.bar{display:none;align-items:center;gap:8px;background:var(--glass);border:1px solid var(--line);border-radius:14px;padding:8px 8px 8px 12px;font-size:14px}
 .bar.on{display:flex}.bar span{flex:1;min-width:0}
 .bar button{background:var(--line);border:0;color:var(--ink);border-radius:10px;padding:6px 10px;font-size:14px}
-.bar.alarm{border-color:var(--warn)}.bar.alarm.ring{background:#3d2a00}
+.bar.alarm{border-color:var(--warn)}.bar.alarm.ring{background:var(--ring)}
 #stopDlg{max-height:85vh;overflow:auto}
 .eta{font-weight:700;color:#7ee787;white-space:nowrap}
 .pbtn{background:var(--acc);border:0;color:#fff;border-radius:10px;padding:7px 12px;font-size:14px;margin-top:8px;cursor:pointer}
@@ -124,6 +130,14 @@ dialog button.sec{background:var(--line)}
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 {
+// ---------- Modo día / noche automático ----------
+function applyTheme(){
+  const h = new Date().getHours(), day = h >= 6 && h < 18;
+  document.body.classList.toggle('day', day);
+  const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = day ? '#ffffff' : '#0d1117';
+}
+applyTheme(); setInterval(applyTheme, 60000);
+
 const FEED = 'https://gtfs.transmilenio.gov.co/positions.pb';
 const POLL = 15000;
 const GOOGLE = ''; // dirección del script de Google (termina en /exec)
