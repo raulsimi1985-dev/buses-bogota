@@ -97,7 +97,7 @@ dialog button.sec{background:var(--line)}
 <script>
 {
 const FEED = 'https://gtfs.transmilenio.gov.co/positions.pb';
-const POLL = 20000;
+const POLL = 15000;
 const GOOGLE = ''; // dirección del script de Google (termina en /exec)
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -307,11 +307,17 @@ function updateTrack(list){
   for (const b of list){
     const id = b.id || b.plate; if (!id) continue; seen[id] = 1;
     const t = track[id];
-    if (!t){ track[id] = [b.lat, b.lon, null, now]; continue; }
+    const vts = b.ts || feedTs || now / 1000;
+    b.vts = vts;
+    if (!t){ track[id] = [b.lat, b.lon, null, now, vts, 0]; continue; }
     const moved = dist(t[0], t[1], b.lat, b.lon);
-    if (moved > 25){ t[2] = bearing(t[0], t[1], b.lat, b.lon); t[0] = b.lat; t[1] = b.lon; }
+    if (moved > 25){
+      const dt = vts - (t[4] || 0);
+      if (dt > 5 && dt < 600) t[5] = Math.min(22, moved / dt); // velocidad en m/s
+      t[2] = bearing(t[0], t[1], b.lat, b.lon); t[0] = b.lat; t[1] = b.lon; t[4] = vts;
+    } else if (vts - (t[4] || 0) > 90) t[5] = 0; // lleva rato quieto
     t[3] = now;
-    b.head = t[2];
+    b.head = t[2]; b.speed = t[5] || 0;
   }
   for (const id in track) if (!seen[id] && now - track[id][3] > 3600e3) delete track[id];
   try { localStorage.setItem('busTrack', JSON.stringify(track)); } catch(e){}
@@ -355,24 +361,46 @@ function popupHtml(b){
     (age ? '<br><span class="muted">Reportó ' + age + '</span>' : '');
 }
 
+// ---------- Movimiento suave ----------
+// TransMilenio manda la posición de cada bus más o menos cada minuto.
+// Entre una y otra, la app adelanta el bus según su velocidad y rumbo, y lo desliza suave.
+function predict(b){
+  if (!b.speed || b.head == null || !b.vts) return [b.lat, b.lon];
+  const el = Date.now() / 1000 - b.vts;
+  if (el <= 0 || el > 150) return [b.lat, b.lon];
+  const d = b.speed * Math.min(el, 45), r = Math.PI / 180, h = b.head * r;
+  return [b.lat + d * Math.cos(h) / 111320, b.lon + d * Math.sin(h) / (111320 * Math.cos(b.lat * r))];
+}
+let live = []; const shown = {};
+setInterval(() => {
+  if (document.hidden || map.getZoom() < 13 || live.length > 1500) return;
+  for (const it of live){
+    const tg = predict(it.b), c = it.cur;
+    const dLat = tg[0] - c[0], dLon = tg[1] - c[1];
+    if (Math.abs(dLat) < 1e-7 && Math.abs(dLon) < 1e-7) continue;
+    c[0] += dLat * 0.25; c[1] += dLon * 0.25;
+    it.m.setLatLng(c); shown[it.id] = c;
+  }
+}, 500);
+
 function draw(){
-  busLayer.clearLayers(); lblLayer.clearLayers();
+  busLayer.clearLayers(); lblLayer.clearLayers(); live = [];
   const z = map.getZoom(), bounds = map.getBounds().pad(0.2);
   const list = visibleBuses();
   const showLbl = z >= 15 || (filter && list.length < 60);
   let nl = 0;
   for (const b of list){
     if (!bounds.contains([b.lat, b.lon])) continue;
-    const r = routeInfo(b.route);
+    const r = routeInfo(b.route), id = b.id || b.plate;
+    const tg = predict(b), old = id && shown[id];
+    const cur = old && dist(old[0], old[1], tg[0], tg[1]) < 1500 ? old.slice() : tg.slice();
     const m = (z >= 14 && b.head != null)
-      ? L.marker([b.lat, b.lon], {icon: L.divIcon({className: 'bus', html: '<div style="transform:rotate(' + Math.round(b.head) + 'deg)">' + ARROW(r.color) + '</div>', iconSize: [22, 22], iconAnchor: [11, 11]})})
-      : L.circleMarker([b.lat, b.lon], {radius: z >= 15 ? 7 : z >= 13 ? 5 : 3, color: '#0d1117', weight: 1, fillColor: r.color, fillOpacity: 1});
+      ? L.marker(cur, {icon: L.divIcon({className: 'bus', html: '<div style="transform:rotate(' + Math.round(b.head) + 'deg)">' + ARROW(r.color) + '</div>', iconSize: [22, 22], iconAnchor: [11, 11]})})
+      : L.circleMarker(cur, {radius: z >= 15 ? 7 : z >= 13 ? 5 : 3, color: '#0d1117', weight: 1, fillColor: r.color, fillOpacity: 1});
     m.bindPopup(() => popupHtml(b));
+    if (showLbl && nl < 300){ nl++; m.bindTooltip(esc(r.short), {permanent: true, direction: 'top', offset: [0, -8], className: 'lbl', interactive: false}); }
     busLayer.addLayer(m);
-    if (showLbl && nl < 300){
-      nl++;
-      lblLayer.addLayer(L.tooltip({permanent: true, direction: 'top', offset: [0, -6], className: 'lbl', interactive: false}).setLatLng([b.lat, b.lon]).setContent(esc(r.short)));
-    }
+    if (id){ shown[id] = cur; live.push({id, b, m, cur}); }
   }
   drawStops();
 }
