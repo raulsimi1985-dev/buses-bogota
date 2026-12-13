@@ -27,13 +27,116 @@ function buses(b) {
   });
   return {ts, out};
 }
+// ---------- Notificaciones push (Web Push: RFC 8291 + VAPID RFC 8292) ----------
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = s => { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return Uint8Array.from(atob(s), c => c.charCodeAt(0)); };
+const cat = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let p = 0; for (const x of a){ o.set(x, p); p += x.length; } return o; };
+const te = new TextEncoder();
+async function hkdf(salt, ikm, info, len){
+  const k = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({name: 'HKDF', hash: 'SHA-256', salt, info}, k, len * 8));
+}
+async function vapidKeys(env){
+  let v = await env.ALARMS.get('vapid', 'json');
+  if (!v){
+    const kp = await crypto.subtle.generateKey({name: 'ECDSA', namedCurve: 'P-256'}, true, ['sign', 'verify']);
+    const jwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
+    const pub = b64u(await crypto.subtle.exportKey('raw', kp.publicKey));
+    v = {jwk, pub}; await env.ALARMS.put('vapid', JSON.stringify(v));
+  }
+  return v;
+}
+async function encrypt(sub, payload){
+  const uaPub = unb64u(sub.keys.p256dh), auth = unb64u(sub.keys.auth);
+  const as = await crypto.subtle.generateKey({name: 'ECDH', namedCurve: 'P-256'}, true, ['deriveBits']);
+  const asPub = new Uint8Array(await crypto.subtle.exportKey('raw', as.publicKey));
+  const uaKey = await crypto.subtle.importKey('raw', uaPub, {name: 'ECDH', namedCurve: 'P-256'}, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({name: 'ECDH', public: uaKey}, as.privateKey, 256));
+  const ikm = await hkdf(auth, shared, cat(te.encode('WebPush: info\0'), uaPub, asPub), 32);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(salt, ikm, te.encode('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = await hkdf(salt, ikm, te.encode('Content-Encoding: nonce\0'), 12);
+  const key = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv: nonce}, key, cat(te.encode(payload), new Uint8Array([2]))));
+  const rs = new Uint8Array(4); new DataView(rs.buffer).setUint32(0, 4096);
+  return cat(salt, rs, new Uint8Array([asPub.length]), asPub, ct);
+}
+async function sendPush(env, sub, data){
+  const v = await vapidKeys(env);
+  const aud = new URL(sub.endpoint).origin;
+  const head = b64u(te.encode(JSON.stringify({typ: 'JWT', alg: 'ES256'})));
+  const body = b64u(te.encode(JSON.stringify({aud, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: 'https://raulsimi1985-dev.github.io/buses-bogota/'})));
+  const pk = await crypto.subtle.importKey('jwk', v.jwk, {name: 'ECDSA', namedCurve: 'P-256'}, false, ['sign']);
+  const sig = b64u(await crypto.subtle.sign({name: 'ECDSA', hash: 'SHA-256'}, pk, te.encode(head + '.' + body)));
+  const r = await fetch(sub.endpoint, {method: 'POST', headers: {'Authorization': 'vapid t=' + head + '.' + body + '.' + sig + ', k=' + v.pub, 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', 'TTL': '300', 'Urgency': 'high'}, body: await encrypt(sub, JSON.stringify(data))});
+  return r.status;
+}
+
+// ---------- Avisos con la app cerrada: se revisan cada minuto ----------
+function lineCum(l){ const c = [0]; for (let i = 1; i < l.length; i++) c.push(c[i - 1] + mdist(l[i - 1], l[i])); return c; }
+function mdist(a, b){ const r = Math.PI / 180, x = (b[1] - a[1]) * r * Math.cos((a[0] + b[0]) / 2 * r), y = (b[0] - a[0]) * r; return Math.sqrt(x * x + y * y) * 6371000; }
+function along(l, c, p){
+  const k = Math.cos(p[0] * Math.PI / 180); let best = Infinity, a = 0;
+  for (let i = 1; i < l.length; i++){
+    const ax = l[i - 1][1] * k, ay = l[i - 1][0], bx = l[i][1] * k, by = l[i][0], px = p[1] * k, py = p[0];
+    const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1e-18;
+    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L2));
+    const dd = (px - ax - t * dx) ** 2 + (py - ay - t * dy) ** 2;
+    if (dd < best){ best = dd; a = c[i - 1] + t * (c[i] - c[i - 1]); }
+  }
+  return {a, off: Math.sqrt(best) * 111320};
+}
+async function checkAlarms(env){
+  let list = await env.ALARMS.get('alarms', 'json') || [];
+  const now = Date.now(), n0 = list.length;
+  list = list.filter(a => a.until > now);
+  let changed = list.length !== n0;
+  if (list.length){
+    const r = await fetch('https://gtfs.transmilenio.gov.co/positions.pb');
+    if (r.ok){
+      const f = buses(new Uint8Array(await r.arrayBuffer())), keep = [];
+      for (const a of list){
+        let eta = null, who = '';
+        for (const b of f.out){
+          const L = a.lines[b.route]; if (!L) continue;
+          if (b.ts && now / 1000 - b.ts > 300) continue;
+          const c = a.cums[b.route], p = along(L, c, [b.lat, b.lon]);
+          if (p.off > 150) continue;
+          const left = c[c.length - 1] - p.a; if (left < -30) continue;
+          const min = Math.max(0, left) / (a.troncal ? 6.5 : 4.2) / 60;
+          if (eta == null || min < eta){ eta = min; who = b.id || b.plate; }
+        }
+        let fire = false, title = '', body = '';
+        if (eta != null && a.kind === 'bus' && eta <= a.thr){ fire = true; title = '🚌 ¡Ya viene su ' + a.label + '!'; body = 'Llega a ' + a.stop + ' en unos ' + Math.max(1, Math.round(eta)) + ' min.'; }
+        if (eta != null && a.kind === 'salir' && eta - a.walk <= 1.5 && eta >= a.walk - 2){ fire = true; title = '⏰ ¡Salga ya!'; body = 'El ' + a.label + ' pasa por ' + a.stop + ' en unos ' + Math.round(eta) + ' min y usted tarda ' + Math.round(a.walk) + ' caminando.'; }
+        if (fire){ try { await sendPush(env, a.sub, {title, body, tag: 'bus-' + a.id}); } catch (e) {} changed = true; }
+        else keep.push(a);
+      }
+      list = keep;
+    }
+  }
+  if (changed) await env.ALARMS.put('alarms', JSON.stringify(list));
+}
+async function saveAlarm(env, a){
+  let list = await env.ALARMS.get('alarms', 'json') || [];
+  list = list.filter(x => x.id !== a.id && x.until > Date.now());
+  if (a.lines){ a.cums = {}; for (const r in a.lines) a.cums[r] = lineCum(a.lines[r]); list.push(a); }
+  if (list.length > 200) list = list.slice(-200);
+  await env.ALARMS.put('alarms', JSON.stringify(list));
+}
+
 export default {
-  async fetch(req) {
+  async scheduled(event, env, ctx) { if (env.ALARMS) ctx.waitUntil(checkAlarms(env)); },
+  async fetch(req, env) {
     const q = new URL(req.url).searchParams;
     const H = {'Access-Control-Allow-Origin':'*','Content-Type':'application/json','Cache-Control':'no-store'};
     const out = (o, s=200) => new Response(JSON.stringify(o), {status:s, headers:H});
     const get = async url => { const r = await fetch(url, {headers:{'User-Agent':'Mozilla/5.0 radar-raul','Accept':'application/json'}}); if (!r.ok) throw new Error('HTTP '+r.status); return r.json(); };
+    if (req.method === 'OPTIONS') return new Response(null, {headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'GET,POST','Access-Control-Allow-Headers':'Content-Type'}});
     try {
+      if (q.get('vapid')) { if (!env.ALARMS) return out({error:'falta ALARMS'}, 500); return out({key:(await vapidKeys(env)).pub}); }
+      if (q.get('alarm') && req.method === 'POST') { if (!env.ALARMS) return out({error:'falta ALARMS'}, 500); const a = await req.json(); await saveAlarm(env, a); return out({ok:true}); }
+      if (q.get('test') && req.method === 'POST') { const a = await req.json(); return out({status: await sendPush(env, a.sub, {title:'🚌 Buses Bogotá', body:'¡Listo! Los avisos con la app cerrada funcionan.'})}); }
       if (q.get('tm')) {
         const r = await fetch('https://gtfs.transmilenio.gov.co/positions.pb', {cf:{cacheTtl:10, cacheEverything:true}});
         if (!r.ok) return out({error:'HTTP '+r.status}, 502);

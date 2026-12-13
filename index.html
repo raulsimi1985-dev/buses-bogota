@@ -44,6 +44,10 @@ h3{font-size:13px;color:var(--mute);font-weight:600;margin:14px 0 6px}
 .tag{border-radius:8px;padding:6px 10px;font-weight:700;font-size:14px;cursor:pointer;border:0;color:#fff}
 .tag.on{outline:2px solid #fff}
 .muted{color:var(--mute);font-size:14px}
+.yowrap{position:relative;width:22px;height:22px}
+.yowrap .yo{position:absolute;inset:0}
+.cone{display:none;position:absolute;left:50%;top:50%;width:90px;height:90px;margin:-45px 0 0 -45px;border-radius:50%;background:conic-gradient(from -28deg,rgba(47,129,247,.55) 0deg,rgba(47,129,247,.05) 56deg,transparent 56deg);pointer-events:none;transition:transform .15s linear}
+.cab{font-size:18px;width:26px;height:26px;display:grid;place-items:center;background:#fff;border:2px solid #e30613;border-radius:50%}
 .yo{width:22px;height:22px;border-radius:50%;background:#ffd54a;border:3px solid #fff;box-shadow:0 0 0 0 rgba(255,213,74,.7);animation:pulso 2s infinite}
 @keyframes pulso{0%{box-shadow:0 0 0 0 rgba(255,213,74,.7)}70%{box-shadow:0 0 0 16px rgba(255,213,74,0)}100%{box-shadow:0 0 0 0 rgba(255,213,74,0)}}
 .lbl{background:rgba(13,17,23,.85);border:0;border-radius:4px;color:#fff;font-weight:700;font-size:11px;padding:1px 4px;box-shadow:none}
@@ -100,6 +104,7 @@ body.big .lbl{font-size:14px}body.big .leaflet-popup-content{font-size:17px}body
 </div>
 <div id="bars">
   <div class="bar alarm" id="alarmBar"><span id="alarmTxt"></span><button id="alarmOff">✕</button></div>
+  <div class="bar alarm" id="leaveBar"><span id="leaveTxt"></span><button id="leaveOff">✕</button></div>
   <div class="bar" id="tripBar"><span id="tripTxt"></span><button id="tripOff">✕</button></div>
   <div class="bar" id="destBar"><span id="destTxt"></span><button id="destOff">✕</button></div>
   <div class="bar" id="followBar"><span id="followTxt"></span><button class="go" id="followGo">Ver bus</button><button id="followOff">✕</button></div>
@@ -157,6 +162,11 @@ body.big .lbl{font-size:14px}body.big .leaflet-popup-content{font-size:17px}body
   <b>Ajustes</b>
   <p class="muted" id="src"></p>
   <label style="display:flex;gap:10px;align-items:center;margin:8px 0 14px;font-size:16px"><input type="checkbox" id="bigChk" style="width:22px;height:22px;margin:0"> 🔠 Letra grande</label>
+  <div style="background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px;margin:6px 0 12px">
+    <b>🔔 Avisos con la app cerrada</b>
+    <p class="muted" id="pushTxt" style="margin:6px 0"></p>
+    <button id="pushBtn">Activar</button> <button class="sec" id="pushTest">Probar</button>
+  </div>
   <label class="muted">Dirección del intermediario (opcional)</label>
   <input id="proxy" placeholder="https://mi-intermediario.workers.dev">
   <div><button id="save">Guardar</button> <button class="sec" id="close">Cerrar</button></div>
@@ -454,10 +464,11 @@ function updateTrack(list){
 const ARROW = (c, e) => '<svg width="24" height="24" viewBox="0 0 22 22"><path d="M11 1.5 L18.5 19 L11 15 L3.5 19 Z" fill="' + c + '" stroke="' + (e || '#0d1117') + '" stroke-width="2.2" stroke-linejoin="round"/></svg>';
 // ---------- Íconos de bus vistos desde arriba (apuntan hacia donde va) ----------
 // Troncal TransMilenio: rojo articulado · Alimentador: verde · Zonal SITP: azul · Dual: verde con franja roja
-function busType(rid){ const a = (routes[rid] || [])[3]; return a === '1' || a === '7' ? 'T' : a === '2' ? 'A' : a === '6' ? 'D' : 'Z'; }
-const BUS_COL = {T: '#d7261e', A: '#2ea043', D: '#2ea043', Z: '#1f6feb'};
+function busType(rid){ const a = (routes[rid] || [])[3]; return a === '1' ? 'T' : a === '7' ? 'C' : a === '2' ? 'A' : a === '6' ? 'D' : 'Z'; }
+const BUS_COL = {T: '#d7261e', A: '#2ea043', D: '#2ea043', Z: '#1f6feb', C: '#e30613'};
 function busSvg(type, edge){
   const c = BUS_COL[type], e = edge || '#0d1117', glass = '#cfe8ff';
+  if (type === 'C') return '<svg width="18" height="18" viewBox="0 0 18 18"><rect x="2" y="3" width="14" height="13" rx="3" fill="#e30613" stroke="' + e + '" stroke-width="1.6"/><rect x="4" y="5" width="10" height="5" rx="1" fill="' + glass + '"/><path d="M9 0v3" stroke="#333" stroke-width="1.5"/></svg>';
   if (type === 'T') return '<svg width="16" height="40" viewBox="0 0 16 40">' +
     '<rect x="1.5" y="1" width="13" height="18" rx="3.5" fill="' + c + '" stroke="' + e + '" stroke-width="1.6"/>' +
     '<rect x="3.5" y="2.6" width="9" height="3.6" rx="1.2" fill="' + glass + '"/>' +
@@ -499,7 +510,7 @@ async function refresh(){
     buses = f.buses; feedTs = f.ts || Date.now() / 1000; lastErr = ''; setTimeout(showNearBuses, 0);
     for (const b of buses) if (pathSync[b.route] && pathSync[b.route].length) matchBus(b, pathSync[b.route]);
     buildTraffic(); checkLearned(); draw(); tick(); updateFollow(); checkAlarm(); if (openStop) showStop(openStop);
-    matchVisible(); drawTraffic(); checkDest(); if (filter) renderRoutePanel(); if (favs.length) updateFavs();
+    matchVisible(); drawTraffic(); checkDest(); checkLeave(); if (filter) renderRoutePanel(); if (favs.length) updateFavs();
   } catch(e){
     lastErr = e.message || String(e);
     if (!buses.length) setStatus('bad', 'No se pudo leer TransMilenio · toque ⚙');
@@ -656,7 +667,7 @@ $('me').addEventListener('click', () => {
     me = [p.coords.latitude, p.coords.longitude];
     meLayer.clearLayers(); checkDest();
     L.circle(me, {radius: p.coords.accuracy, color: '#ffd54a', weight: 0, fillOpacity: .12}).addTo(meLayer);
-    L.marker(me, {icon: L.divIcon({className: '', html: '<div class="yo"></div>', iconSize: [22, 22], iconAnchor: [11, 11]}), zIndexOffset: 1000}).bindTooltip('Usted está aquí').addTo(meLayer);
+    L.marker(me, {icon: L.divIcon({className: '', html: '<div class="yowrap"><div class="cone" id="cone"' + (compass != null ? ' style="display:block;transform:rotate(' + compass + 'deg)"' : '') + '></div><div class="yo"></div></div>', iconSize: [22, 22], iconAnchor: [11, 11]}), zIndexOffset: 1000}).bindTooltip('Usted está aquí').addTo(meLayer);
     // Al principio el celular da una ubicación aproximada y luego la afina: seguimos centrando mientras mejora
     const acc = p.coords.accuracy || 999;
     if (first){ locStart = Date.now(); bestAcc = 9999; }
@@ -1049,7 +1060,7 @@ async function showStop(sid){
   $('stopEta').innerHTML = rows.length ? rows.map(x => { const r = busLabel(x.b), rg = routeInfo(x.rid);
     const dl = busDelay(x.b), dtx = dl != null && Math.abs(dl) >= 120 ? ' <span style="color:' + (dl > 0 ? 'var(--warn)' : 'var(--acc)') + '">' + (dl > 0 ? '+' : '−') + Math.round(Math.abs(dl) / 60) + ' min</span>' : '';
     return '<div class="row" data-lat="' + x.b.lat + '" data-lon="' + x.b.lon + '"><b>' + fresh(x.b)[1] + ' <span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> <span class="muted">' + kmTxt(x.left) + (x.nStops ? ' · ' + x.nStops + ' paradas' : '') + '</span>' + dtx + '</b>' +
-      '<span><span class="eta">' + etaTxt(x.min) + '</span> <button class="mini" data-alarm="' + esc(sid) + '|' + esc(rg.short) + '|' + esc(r.short) + '">🔔</button></span></div>'; }).join('')
+      '<span><span class="eta">' + etaTxt(x.min) + '</span> <button class="mini" data-alarm="' + esc(sid) + '|' + esc(rg.short) + '|' + esc(r.short) + '">🔔</button> <button class="mini" data-leave="' + esc(sid) + '|' + esc(rg.short) + '|' + esc(r.short) + '">⏰</button></span></div>'; }).join('')
     : '<div class="muted">No veo buses acercándose a este paradero ahora mismo.</div>';
 }
 $('stopClose').addEventListener('click', () => { openStop = null; $('stopDlg').close(); });
@@ -1077,9 +1088,9 @@ function setAlarm(sid, short, label){
   alarm = {sid, short, label: label || short, name: st[1], min: 4};
   try { localStorage.setItem('busAlarm', JSON.stringify(alarm)); } catch(e){}
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
-  checkAlarm();
+  sendServerAlarm('bus', alarm); checkAlarm();
 }
-$('alarmOff').addEventListener('click', () => { alarm = null; try { localStorage.removeItem('busAlarm'); } catch(e){} $('alarmBar').className = 'bar alarm'; });
+$('alarmOff').addEventListener('click', () => { alarm = null; sendServerAlarm('bus', null); try { localStorage.removeItem('busAlarm'); } catch(e){} $('alarmBar').className = 'bar alarm'; });
 async function checkAlarm(){
   if (!alarm){ $('alarmBar').className = 'bar alarm'; return; }
   const rids = (stopRoutes[alarm.sid] || []).filter(r => routeInfo(r).short === alarm.short);
@@ -1138,6 +1149,7 @@ setInterval(() => {
 document.addEventListener('click', e => {
   const f = e.target.closest('[data-follow]'); if (f){ e.preventDefault(); followBus(f.dataset.follow); return; }
   const sh = e.target.closest('[data-share]'); if (sh){ e.preventDefault(); shareBus(sh.dataset.share); return; }
+  const lv = e.target.closest('[data-leave]'); if (lv){ e.preventDefault(); e.stopPropagation(); const [sid, short, label] = lv.dataset.leave.split('|'); $('stopDlg').close(); setLeave(sid, short, label); return; }
   const a = e.target.closest('[data-alarm]'); if (a){ e.preventDefault(); e.stopPropagation(); const [sid, short, label] = a.dataset.alarm.split('|'); setAlarm(sid, short, label); $('stopDlg').close(); return; }
   const r = e.target.closest('[data-route]'); if (r){ e.preventDefault(); $('stopDlg').close(); $('q').value = routeInfo(r.dataset.route.split(',')[0]).short; setFilter(r.dataset.route.split(',')); return; }
   const s = e.target.closest('[data-stop]'); if (s){ e.preventDefault(); e.stopPropagation(); map.closePopup(); if (s.dataset.lat){ setSheet(false); centerOn([+s.dataset.lat, +s.dataset.lon], 17); } showStop(s.dataset.stop); }
@@ -1156,7 +1168,7 @@ async function updateFavs(){
   if (favBusy) return; favBusy = true;
   try {
     for (const f of favs){
-      try { const l = await arrivals(f.sid); favNext[f.sid] = l.length ? l.slice(0, 2).map(x => busLabel(x.b).short + ' ' + etaTxt(x.min)).join(', ') : 'sin buses cerca'; } catch(e){}
+      try { const l = await arrivals(f.sid); const st = stopById[f.sid], w = st && walkMinTo(st), wOk = w != null && w <= 25; favNext[f.sid] = l.length ? l.slice(0, 2).map(x => busLabel(x.b).short + ' ' + etaTxt(x.min)).join(', ') + (wOk && l[0].min - w > 0 ? ' · salga en ' + etaTxt(l[0].min - w) : '') : 'sin buses cerca'; } catch(e){}
     }
     renderFavs();
   } finally { favBusy = false; }
@@ -1416,11 +1428,125 @@ function applyBig(){ document.body.classList.toggle('big', store.get('bigText') 
 $('bigChk').addEventListener('change', () => { store.set('bigText', $('bigChk').checked ? '1' : ''); applyBig(); });
 applyBig();
 
+// ---------- 🔔 Avisos con la app cerrada (notificaciones push desde su servidor de Cloudflare) ----------
+const WORKER = 'https://radar.raul-dd4.workers.dev/';
+const unb64 = s => { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return Uint8Array.from(atob(s), c => c.charCodeAt(0)); };
+let pushSub = null; try { pushSub = JSON.parse(localStorage.getItem('pushSub') || 'null'); } catch(e){}
+let devId = store.get('devId'); if (!devId){ devId = Math.random().toString(36).slice(2, 12); store.set('devId', devId); }
+function pushStatus(){
+  $('pushTxt').textContent = pushSub ? '✅ Activados: le llegan los avisos aunque cierre la app.' : 'Apagados. Con esto le avisa "ya viene su bus" y "salga ya" aunque la app esté cerrada.';
+  $('pushBtn').textContent = pushSub ? 'Desactivar' : 'Activar';
+  $('pushTest').style.display = pushSub ? '' : 'none';
+}
+$('pushBtn').addEventListener('click', async () => {
+  if (pushSub){ try { const reg = await navigator.serviceWorker.ready, s = await reg.pushManager.getSubscription(); if (s) await s.unsubscribe(); } catch(e){} pushSub = null; localStorage.removeItem('pushSub'); pushStatus(); return; }
+  try {
+    $('pushTxt').textContent = 'Activando…';
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('Este navegador no permite avisos con la app cerrada. Pruebe instalando la app desde Chrome.');
+    if (await Notification.requestPermission() !== 'granted') throw new Error('No dio permiso de notificaciones.');
+    const k = await (await fetch(WORKER + '?vapid=1')).json();
+    if (!k.key) throw new Error('Falta terminar la configuración en Cloudflare (' + (k.error || 'sin clave') + ').');
+    const reg = await navigator.serviceWorker.ready;
+    let s = await reg.pushManager.getSubscription();
+    if (s) await s.unsubscribe();
+    s = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: unb64(k.key)});
+    pushSub = s.toJSON(); localStorage.setItem('pushSub', JSON.stringify(pushSub)); pushStatus();
+    if (alarm) sendServerAlarm('bus', alarm); if (leave) sendServerAlarm('salir', leave);
+  } catch(e){ $('pushTxt').textContent = '⚠ ' + (e.message || e); }
+});
+$('pushTest').addEventListener('click', async () => {
+  if (!pushSub) return;
+  $('pushTxt').textContent = 'Enviando prueba… (cierre la app para verla mejor)';
+  try { const r = await (await fetch(WORKER + '?test=1', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({sub: pushSub})})).json(); $('pushTxt').textContent = r.status >= 200 && r.status < 300 ? '✅ Prueba enviada: debe llegarle una notificación.' : '⚠ El servicio de avisos respondió ' + r.status + '. Desactive y vuelva a activar.'; }
+  catch(e){ $('pushTxt').textContent = '⚠ No se pudo enviar la prueba.'; }
+});
+async function sendServerAlarm(kind, a){
+  if (!pushSub) return;
+  const id = devId + '-' + kind;
+  if (!a){ fetch(WORKER + '?alarm=1', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id})}).catch(() => {}); return; }
+  const st = stopById[a.sid]; if (!st) return;
+  const rids = (stopRoutes[a.sid] || []).filter(r => routeInfo(r).short === a.short);
+  const lines = {};
+  for (const r of rids){
+    const d = (await loadPath(r))[0]; if (!d) continue;
+    const to = project(d, st[2], st[3]).along;
+    let pts = slicePath(d, 0, to); const step = Math.ceil(pts.length / 150);
+    if (step > 1) pts = pts.filter((p, i) => i % step === 0 || i === pts.length - 1);
+    lines[r] = pts.map(p => [+p[0].toFixed(5), +p[1].toFixed(5)]);
+  }
+  if (!Object.keys(lines).length) return;
+  fetch(WORKER + '?alarm=1', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({
+    id, sub: pushSub, kind, label: a.label || a.short, stop: st[1], lines, thr: a.min || 4, walk: a.walk || 0,
+    troncal: rids.some(isTroncal), until: Date.now() + 3 * 3600e3})}).catch(() => {});
+}
+
+// ---------- ⏰ Hora de salir ----------
+let leave = null; try { leave = JSON.parse(localStorage.getItem('busLeave') || 'null'); } catch(e){}
+const leaveRang = {};
+function walkMinTo(st){ return me ? Math.max(1, Math.round(dist(me[0], me[1], st[2], st[3]) * 1.3 / 1.2 / 60)) : null; }
+function setLeave(sid, short, label){
+  const st = stopById[sid]; if (!st) return;
+  let walk = walkMinTo(st);
+  const ans = prompt('¿Cuántos minutos se demora caminando hasta ' + st[1] + '?', walk || 5);
+  if (ans === null) return;
+  walk = Math.max(0, parseInt(ans, 10) || walk || 5);
+  leave = {sid, short, label: label || short, name: st[1], walk};
+  try { localStorage.setItem('busLeave', JSON.stringify(leave)); } catch(e){}
+  if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+  sendServerAlarm('salir', leave); checkLeave();
+}
+$('leaveOff').addEventListener('click', () => { leave = null; try { localStorage.removeItem('busLeave'); } catch(e){} sendServerAlarm('salir', null); checkLeave(); });
+async function checkLeave(){
+  if (!leave){ $('leaveBar').className = 'bar alarm'; return; }
+  const rids = (stopRoutes[leave.sid] || []).filter(r => routeInfo(r).short === leave.short);
+  const next = (await arrivals(leave.sid, rids)).find(x => x.min >= leave.walk - 1);
+  if (!next){ $('leaveTxt').textContent = '⏰ ' + leave.label + ' a ' + leave.name + ': esperando que se acerque uno…'; $('leaveBar').className = 'bar alarm on'; return; }
+  const inMin = next.min - leave.walk, now = inMin <= 1;
+  $('leaveTxt').textContent = now ? '⏰ ¡Salga ya! El ' + leave.label + ' pasa por ' + leave.name + ' en ' + etaTxt(next.min) + ' (usted tarda ' + leave.walk + ' min)'
+    : '⏰ Salga en ' + etaTxt(inMin) + ': el ' + leave.label + ' pasa por ' + leave.name + ' en ' + etaTxt(next.min);
+  $('leaveBar').className = 'bar alarm on' + (now ? ' ring' : '');
+  const id = next.b.id || next.b.plate;
+  if (now && !leaveRang[id]){
+    leaveRang[id] = 1;
+    try { navigator.vibrate && navigator.vibrate([500, 200, 500, 200, 800]); } catch(e){}
+    beep();
+    try { if ('Notification' in window && Notification.permission === 'granted') new Notification('⏰ ¡Salga ya!', {body: 'El ' + leave.label + ' pasa por ' + leave.name + ' en ' + etaTxt(next.min) + '.', icon: 'icon-192.png', tag: 'leave'}); } catch(e){}
+  }
+}
+
+// ---------- 🧭 Brújula: hacia dónde está mirando ----------
+let compass = null, compassT = 0;
+function onOrient(e){
+  let h = null;
+  if (typeof e.webkitCompassHeading === 'number') h = e.webkitCompassHeading;
+  else if (e.absolute && typeof e.alpha === 'number') h = 360 - e.alpha;
+  if (h == null) return;
+  const so = (screen.orientation && screen.orientation.angle) || 0;
+  compass = (h + so + 360) % 360;
+  const now = Date.now(); if (now - compassT < 120) return; compassT = now;
+  const c = document.getElementById('cone'); if (c){ c.style.display = 'block'; c.style.transform = 'rotate(' + compass + 'deg)'; }
+}
+if ('ondeviceorientationabsolute' in window) window.addEventListener('deviceorientationabsolute', onOrient);
+else window.addEventListener('deviceorientation', onOrient);
+
+// ---------- 🚡 TransMiCable ----------
+const cableLayer = L.layerGroup().addTo(map);
+dataReady.then(async () => {
+  const cab = Object.keys(routes).filter(id => (routes[id] || [])[3] === '7');
+  for (const rid of cab){
+    for (const d of await loadPath(rid)){
+      L.polyline(d.s, {color: '#ffffff', weight: 8, opacity: .9, pane: 'rutas', renderer: routeRenderer, interactive: false}).addTo(cableLayer);
+      L.polyline(d.s, {color: '#e30613', weight: 4, dashArray: '10 6', pane: 'rutas', renderer: routeRenderer, interactive: false}).addTo(cableLayer);
+      for (const sid of new Set(d.p)){ const st = stopById[sid]; if (st) L.marker([st[2], st[3]], {icon: L.divIcon({className: '', html: '<div class="cab">🚡</div>', iconSize: [26, 26], iconAnchor: [13, 13]})}).bindPopup('<b>🚡 TransMiCable · ' + esc(st[1]) + '</b><br><span class="muted">Tunal ↔ Mirador del Paraíso</span>').addTo(cableLayer); }
+    }
+  }
+});
+
 // ---------- Arranque ----------
 dataReady.then(() => { search(); showNear(); });
 // Pide la ubicación apenas abre la app
 setTimeout(() => $('me').click(), 300);
-renderFavs(); checkDest();
+renderFavs(); checkDest(); pushStatus();
 refresh();
 setInterval(refresh, POLL);
 dataReady.then(loadAlerts); setInterval(loadAlerts, 120000);
