@@ -23,7 +23,10 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1
 .btn{background:rgba(13,17,23,.92);border:1px solid var(--line);color:var(--ink);border-radius:50%;width:44px;height:44px;font-size:20px;display:grid;place-items:center;flex:none;cursor:pointer}
 .side{position:fixed;right:10px;bottom:calc(var(--sheet,190px) + 12px);z-index:1000;display:flex;flex-direction:column;gap:8px}
 .sheet{position:fixed;left:0;right:0;bottom:0;z-index:1001;background:var(--bg);border-top:1px solid var(--line);border-radius:18px 18px 0 0;padding:10px 14px calc(12px + env(safe-area-inset-bottom));max-height:55vh;overflow:auto}
-.grab{width:40px;height:4px;background:var(--line);border-radius:2px;margin:0 auto 10px}
+.grab{display:flex;flex-direction:column;align-items:center;gap:4px;margin:-4px 0 8px;cursor:pointer;color:var(--mute);font-size:13px;user-select:none}
+.grab:before{content:'';width:40px;height:4px;background:var(--line);border-radius:2px}
+.sheet.min .extra{display:none}
+.sheet{max-height:45vh}
 .search{display:flex;gap:8px}
 .search input{flex:1;min-width:0;background:var(--card);border:1px solid var(--line);color:var(--ink);border-radius:12px;padding:12px 14px;font-size:16px}
 .search button{background:var(--card);border:1px solid var(--line);color:var(--ink);border-radius:12px;padding:0 14px;font-size:15px}
@@ -79,17 +82,19 @@ dialog button.sec{background:var(--line)}
 <div class="side">
   <button class="btn" id="me" title="Mi ubicación">◎</button>
 </div>
-<div class="sheet" id="sheet">
-  <div class="grab"></div>
+<div class="sheet min" id="sheet">
+  <div class="grab" id="grab"><span id="grabTxt">▲ Ver buses y paraderos cerca</span></div>
   <div class="search">
     <input id="q" placeholder="Ruta (B12, 19-7) o paradero" autocomplete="off">
     <button id="clear">✕</button>
   </div>
   <div id="results"></div>
+  <div class="extra">
   <h3>Buses cerca de usted</h3>
   <div class="list" id="nearBus"><div class="muted">Buscando su ubicación…</div></div>
   <h3>Paraderos cerca de usted</h3>
   <div class="list" id="near"><div class="muted">Buscando su ubicación…</div></div>
+  </div>
 </div>
 
 <dialog id="stopDlg">
@@ -448,6 +453,25 @@ function drawStops(){
 map.on('moveend zoomend', draw);
 let moveT; map.on('moveend', () => { if (!googleMode || filter) return; clearTimeout(moveT); moveT = setTimeout(refresh, 600); });
 
+// ---------- Centrar teniendo en cuenta la hoja de abajo ----------
+function centerOn(ll, z){
+  z = z ?? map.getZoom();
+  const sheetH = $('sheet').offsetHeight, topH = 60;
+  const dy = (sheetH - topH) / 2; // el centro visible queda más arriba que el centro real
+  const pt = map.project(ll, z).add([0, dy]);
+  map.setView(map.unproject(pt, z), z, {animate: false});
+}
+function visibleArea(){
+  const sz = map.getSize(), sheetH = $('sheet').offsetHeight;
+  return L.latLngBounds(map.containerPointToLatLng([30, 120]), map.containerPointToLatLng([sz.x - 30, Math.max(140, sz.y - sheetH - 30)]));
+}
+let sheetOpen = false;
+function setSheet(open){
+  sheetOpen = open; $('sheet').classList.toggle('min', !open);
+  $('grabTxt').textContent = open ? '▼ Ocultar' : '▲ Ver buses y paraderos cerca';
+}
+$('grab').addEventListener('click', () => setSheet(!sheetOpen));
+
 // ---------- Ubicación ----------
 function dist(a, b, c, d){ const R = 6371000, r = Math.PI / 180; const x = (d - b) * r * Math.cos((a + c) / 2 * r), y = (c - a) * r; return Math.sqrt(x * x + y * y) * R; }
 
@@ -458,7 +482,7 @@ function showNear(){
     '<div class="row" data-stop="' + esc(s[0]) + '" data-lat="' + s[2] + '" data-lon="' + s[3] + '"><b>' + esc(s[1]) + '</b><small>' + Math.round(d) + ' m ›</small></div>').join('')
     : '<div class="muted">No hay paraderos a menos de 600 m.</div>';
 }
-$('near').addEventListener('click', e => { const r = e.target.closest('.row'); if (r) map.setView([+r.dataset.lat, +r.dataset.lon], 17); });
+$('near').addEventListener('click', e => { const r = e.target.closest('.row'); if (r){ setSheet(false); centerOn([+r.dataset.lat, +r.dataset.lon], 17); } });
 
 function showNearBuses(){
   if (!me) return;
@@ -468,12 +492,13 @@ function showNearBuses(){
     return '<div class="row" data-lat="' + b.lat + '" data-lon="' + b.lon + '"><b><span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> ' + esc(r.long || '') + '</b><small>' + (d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1) + ' km') + '</small></div>'; }).join('')
     : '<div class="muted">No hay buses a menos de 1,5 km ahora.</div>';
 }
-$('nearBus').addEventListener('click', e => { const r = e.target.closest('.row'); if (r) map.setView([+r.dataset.lat, +r.dataset.lon], 17); });
+$('nearBus').addEventListener('click', e => { const r = e.target.closest('.row'); if (r){ setSheet(false); centerOn([+r.dataset.lat, +r.dataset.lon], 17); } });
 
-let watching = false, follow = true;
+let watching = false, follow = true, locStart = 0, bestAcc = 9999, userMoved = false;
+map.on('dragstart', () => { userMoved = true; if (followId) { followId = null; updateFollow(); } });
 $('me').addEventListener('click', () => {
-  follow = true;
-  if (me) map.setView(me, 16);
+  follow = true; userMoved = false;
+  if (me) centerOn(me, Math.max(map.getZoom(), 16));
   if (watching) return;
   if (!navigator.geolocation){ $('near').innerHTML = '<div class="muted">Este navegador no da la ubicación.</div>'; return; }
   watching = true;
@@ -483,7 +508,12 @@ $('me').addEventListener('click', () => {
     meLayer.clearLayers();
     L.circle(me, {radius: p.coords.accuracy, color: '#ffd54a', weight: 0, fillOpacity: .12}).addTo(meLayer);
     L.marker(me, {icon: L.divIcon({className: '', html: '<div class="yo"></div>', iconSize: [22, 22], iconAnchor: [11, 11]}), zIndexOffset: 1000}).bindTooltip('Usted está aquí').addTo(meLayer);
-    if (first || follow) map.setView(me, Math.max(map.getZoom(), 16));
+    // Al principio el celular da una ubicación aproximada y luego la afina: seguimos centrando mientras mejora
+    const acc = p.coords.accuracy || 999;
+    if (first){ locStart = Date.now(); bestAcc = 9999; }
+    const better = acc < bestAcc * 0.7 && Date.now() - locStart < 40000 && !userMoved;
+    if (first || follow || better) centerOn(me, Math.max(map.getZoom(), 16));
+    if (acc < bestAcc) bestAcc = acc;
     follow = false;
     dataReady.then(showNear); showNearBuses();
   }, err => {
@@ -521,16 +551,17 @@ function search(){
   $('results').innerHTML = html;
 }
 $('q').addEventListener('input', search);
+$('q').addEventListener('focus', () => setSheet(true));
 $('results').addEventListener('click', e => {
   const t = e.target.closest('.tag');
   if (t){
     const ids = t.dataset.r.split(',');
     filter = filter && filter.join() === ids.join() ? null : ids; setTimeout(showAlertBtn, 0);
-    const fit = () => { const list = visibleBuses(); if (filter && list.length) map.fitBounds(L.latLngBounds(list.map(b => [b.lat, b.lon])).pad(0.2), {maxZoom: 15}); draw(); tick(); search(); };
+    const fit = () => { const list = visibleBuses(); if (filter && list.length) map.fitBounds(L.latLngBounds(list.map(b => [b.lat, b.lon])).pad(0.2), {maxZoom: 15, paddingTopLeft: [20, 70], paddingBottomRight: [20, $('sheet').offsetHeight + 20]}); draw(); tick(); search(); };
     if (googleMode){ setStatus('', 'Buscando buses…'); refresh().then(fit); } else fit();
     return;
   }
-  const r = e.target.closest('.row'); if (r) map.setView([+r.dataset.lat, +r.dataset.lon], 17);
+  const r = e.target.closest('.row'); if (r){ setSheet(false); centerOn([+r.dataset.lat, +r.dataset.lon], 17); }
 });
 $('clear').addEventListener('click', () => { $('q').value = ''; const had = filter; filter = null; search(); draw(); tick(); showAlertBtn(); if (had && googleMode) refresh(); });
 
@@ -646,7 +677,7 @@ $('stopDlg').addEventListener('close', () => { openStop = null; });
 function setFilter(ids){
   filter = ids; showAlertBtn();
   const list = visibleBuses();
-  if (filter && list.length) map.fitBounds(L.latLngBounds(list.map(b => [b.lat, b.lon])).pad(0.2), {maxZoom: 15});
+  if (filter && list.length) map.fitBounds(L.latLngBounds(list.map(b => [b.lat, b.lon])).pad(0.2), {maxZoom: 15, paddingTopLeft: [20, 70], paddingBottomRight: [20, $('sheet').offsetHeight + 20]});
   draw(); tick(); search();
 }
 
@@ -693,7 +724,7 @@ let followId = null;
 function followBus(id){
   followId = id; map.closePopup();
   const b = buses.find(x => (x.id || x.plate) === id);
-  if (b) map.setView(predict(b), Math.max(map.getZoom(), 16));
+  if (b) centerOn(predict(b), Math.max(map.getZoom(), 16));
   updateFollow();
 }
 function updateFollow(){
@@ -710,7 +741,7 @@ setInterval(() => {
   const it = live.find(x => x.id === followId);
   const b = it ? null : buses.find(x => (x.id || x.plate) === followId);
   const pos = it ? it.cur : b ? predict(b) : null;
-  if (pos && !map.getBounds().pad(-0.3).contains(pos)) map.panTo(pos);
+  if (pos && !visibleArea().pad(-0.25).contains(pos)) centerOn(pos);
 }, 1000);
 
 // Botones dentro de ventanitas y listas
@@ -718,7 +749,7 @@ document.addEventListener('click', e => {
   const f = e.target.closest('[data-follow]'); if (f){ e.preventDefault(); followBus(f.dataset.follow); return; }
   const a = e.target.closest('[data-alarm]'); if (a){ e.preventDefault(); e.stopPropagation(); const [sid, short] = a.dataset.alarm.split('|'); setAlarm(sid, short); $('stopDlg').close(); return; }
   const r = e.target.closest('[data-route]'); if (r){ e.preventDefault(); $('stopDlg').close(); $('q').value = routeInfo(r.dataset.route.split(',')[0]).short; setFilter(r.dataset.route.split(',')); return; }
-  const s = e.target.closest('[data-stop]'); if (s){ e.preventDefault(); e.stopPropagation(); map.closePopup(); if (s.dataset.lat) map.setView([+s.dataset.lat, +s.dataset.lon], 17); showStop(s.dataset.stop); }
+  const s = e.target.closest('[data-stop]'); if (s){ e.preventDefault(); e.stopPropagation(); map.closePopup(); if (s.dataset.lat){ setSheet(false); centerOn([+s.dataset.lat, +s.dataset.lon], 17); } showStop(s.dataset.stop); }
 }, true);
 
 // ---------- Arranque ----------
