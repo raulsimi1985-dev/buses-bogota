@@ -513,7 +513,7 @@ function draw(){
     const hd = headingOf(b);
     const m = (z >= 14 && hd != null)
       ? L.marker(cur, {icon: L.divIcon({className: 'bus', html: '<div style="transform:rotate(' + Math.round(hd) + 'deg)">' + ARROW(r.color, fresh(b)[0]) + '</div>', iconSize: [24, 24], iconAnchor: [12, 12]})})
-      : L.circleMarker(cur, {radius: z >= 15 ? 7 : z >= 13 ? 5 : 3, color: z >= 15 ? fresh(b)[0] : '#0d1117', weight: z >= 15 ? 2.5 : 1, fillColor: r.color, fillOpacity: 1});
+      : L.circleMarker(cur, {radius: filter ? (z >= 13 ? 8 : 6) : z >= 15 ? 7 : z >= 13 ? 5 : 3, color: (filter || z >= 15) ? fresh(b)[0] : '#0d1117', weight: (filter || z >= 15) ? 2.5 : 1, fillColor: r.color, fillOpacity: 1});
     m.bindPopup(() => popupHtml(b));
     if (showLbl && nl < 300){ nl++; m.bindTooltip(esc(r.short), {permanent: true, direction: 'top', offset: [0, -8], className: 'lbl', interactive: false}); }
     busLayer.addLayer(m);
@@ -688,6 +688,9 @@ function project(d, lat, lon){
   }
   return {along, off: Math.sqrt(best) * 111320, seg};
 }
+// El recorrido va en una capa POR DEBAJO de los buses, para que la línea no los tape
+map.createPane('rutas'); map.getPane('rutas').style.zIndex = 350;
+const routeRenderer = L.svg({pane: 'rutas'});
 const routeLayer = L.layerGroup().addTo(map);
 let routeKey = '';
 // El recorrido se pinta de un color distinto al de los buses, para que se vean bien encima
@@ -708,9 +711,9 @@ async function drawRoute(){
     const color = LINE_COLORS[k % LINE_COLORS.length];
     const last = stopById[d.p[d.p.length - 1]];
     routeDirs.push({rid, d, color, to: last ? last[1] : ''});
-    L.polyline(d.s, {color: '#ffffff', weight: 9, opacity: .7, interactive: false}).addTo(routeLayer);
-    L.polyline(d.s, {color, weight: 5, opacity: .95, interactive: false}).addTo(routeLayer);
-    for (const sid of d.p){ const st = stopById[sid]; if (st) L.circleMarker([st[2], st[3]], {radius: 4, color, weight: 2, fillColor: '#ffffff', fillOpacity: 1}).bindPopup('<b>' + esc(st[1]) + '</b><br><button class="pbtn" data-stop="' + esc(sid) + '">⏱ Ver qué buses vienen</button>').addTo(routeLayer); }
+    L.polyline(d.s, {color: '#ffffff', weight: 9, opacity: .7, interactive: false, pane: 'rutas', renderer: routeRenderer}).addTo(routeLayer);
+    L.polyline(d.s, {color, weight: 5, opacity: .95, interactive: false, pane: 'rutas', renderer: routeRenderer}).addTo(routeLayer);
+    for (const sid of d.p){ const st = stopById[sid]; if (st) L.circleMarker([st[2], st[3]], {radius: 4, color, weight: 2, fillColor: '#ffffff', fillOpacity: 1, pane: 'rutas', renderer: routeRenderer}).bindPopup('<b>' + esc(st[1]) + '</b><br><button class="pbtn" data-stop="' + esc(sid) + '">⏱ Ver qué buses vienen</button>').addTo(routeLayer); }
   });
   const lines = routeLayer.getLayers().filter(l => l instanceof L.Polyline);
   if (lines.length){
@@ -986,6 +989,7 @@ $('stopDlg').addEventListener('close', () => { openStop = null; });
 
 function setFilter(ids){
   filter = ids; showAlertBtn();
+  if (googleMode){ setStatus('', 'Buscando buses…'); refresh(); }
   const list = visibleBuses();
   if (filter && list.length) map.fitBounds(L.latLngBounds(list.map(b => [b.lat, b.lon])).pad(0.2), {maxZoom: 15, paddingTopLeft: [20, 70], paddingBottomRight: [20, $('sheet').offsetHeight + 20]});
   draw(); tick(); search();
