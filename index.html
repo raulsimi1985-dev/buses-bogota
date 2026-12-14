@@ -490,8 +490,9 @@ function updateTrack(list){
     b.head = t[2]; b.speed = t[5] || 0;
   }
   for (const id in track) if (!seen[id] && now - track[id][3] > 3600e3) delete track[id];
-  try { localStorage.setItem('busTrack', JSON.stringify(track)); } catch(e){}
+  if (now - trackSaved > 60000){ trackSaved = now; try { localStorage.setItem('busTrack', JSON.stringify(track)); } catch(e){} }
 }
+let trackSaved = 0;
 const ARROW = (c, e) => '<svg width="24" height="24" viewBox="0 0 22 22"><path d="M11 1.5 L18.5 19 L11 15 L3.5 19 Z" fill="' + c + '" stroke="' + (e || '#0d1117') + '" stroke-width="2.2" stroke-linejoin="round"/></svg>';
 // ---------- Íconos de bus vistos desde arriba (apuntan hacia donde va) ----------
 // Troncal TransMilenio: rojo articulado · Alimentador: verde · Zonal SITP: azul · Dual: verde con franja roja
@@ -629,8 +630,12 @@ function predict(b){
   return [b.lat, b.lon];
 }
 let live = []; const shown = {}, shownA = {};
+let mapBusy = false;
+map.on('movestart zoomstart', () => { mapBusy = true; });
+map.on('moveend zoomend', () => { mapBusy = false; });
 setInterval(() => {
-  if (document.hidden || map.getZoom() < 13 || live.length > 1500) return;
+  if (document.hidden || mapBusy || map.getZoom() < 13 || live.length > 1500) return;
+  const vb = map.getBounds().pad(0.1);
   for (const it of live){
     const b = it.b;
     if (b.m && it.a != null && it.d === b.m.d){
@@ -646,45 +651,76 @@ setInterval(() => {
       if (Math.abs(tg[0] - it.cur[0]) < 1e-7 && Math.abs(tg[1] - it.cur[1]) < 1e-7) continue;
       it.cur[0] = tg[0]; it.cur[1] = tg[1]; // sin ruta conocida: salta directo, sin cruzar manzanas
     }
-    it.m.setLatLng(it.cur); shown[it.id] = it.cur;
+    shown[it.id] = it.cur;
+    if (vb.contains(it.cur)) it.m.setLatLng(it.cur); // los que están fuera de la pantalla no se pintan
   }
 }, 500);
 
+// Los buses se dibujan una sola vez y después solo se mueven (antes se borraban y se volvían a crear
+// cada 15 segundos y con cada movimiento del mapa, y eso trababa el celular y cerraba las ventanitas).
+const pool = new Map(); // id → {m, kind, key, tip, b}
+let noIdN = 0;
 function draw(){
-  busLayer.clearLayers(); lblLayer.clearLayers(); live = [];
+  live = [];
   const z = map.getZoom(), bounds = map.getBounds().pad(0.2);
   const list = visibleBuses();
   if (followId){ const fb = buses.find(x => (x.id || x.plate) === followId); if (fb && !list.includes(fb)) list.push(fb); }
   const showLbl = z >= 15 || (filter && list.length < 60);
+  const seen = new Set();
   let nl = 0;
   for (const b of list){
     if (!bounds.contains([b.lat, b.lon])) continue;
-    const r = busLabel(b), id = b.id || b.plate;
+    const r = busLabel(b), id = b.id || b.plate, pid = id || ('sin-id-' + (++noIdN));
+    if (seen.has(pid)) continue; seen.add(pid);
     const tg = predict(b), oa = id && shownA[id];
     let cur = tg.slice(), a0 = null, d0 = null;
     if (b.m && oa && oa.d === b.m.d && Math.abs(projAlong(b) - oa.a) < 3000){ a0 = oa.a; d0 = oa.d; cur = pointAt(oa.d, oa.a); }
     else if (b.m){ a0 = projAlong(b); d0 = b.m.d; }
     const hd = headingOf(b);
     const isF = followId && id === followId;
-    const m = isF
-      ? L.marker(cur, {icon: L.divIcon({className: 'bus', html: '<div class="fring"><div style="transform:rotate(' + Math.round(hd || 0) + 'deg) scale(1.35)">' + busSvg(busType(b.route), '#ffd54a') + '</div></div>', iconSize: [66, 66], iconAnchor: [33, 33]}), zIndexOffset: 3000})
-      : z >= 14
-      ? L.marker(cur, {icon: busIcon(b, hd)})
-      : L.circleMarker(cur, {radius: filter ? (z >= 13 ? 8 : 6) : z >= 15 ? 7 : z >= 13 ? 5 : 3, color: (filter || z >= 15) ? fresh(b)[0] : '#0d1117', weight: (filter || z >= 15) ? 2.5 : 1, fillColor: r.color, fillOpacity: 1});
-    m.bindPopup(() => popupHtml(b));
-    if (isF) m.bindTooltip('📍 Siguiendo · ' + esc(r.short), {permanent: true, direction: 'top', offset: [0, -34], className: 'lbl flw', interactive: false});
-    else if (showLbl && nl < 300){ nl++; m.bindTooltip(esc(r.short), {permanent: true, direction: 'top', offset: [0, z >= 14 ? -16 : -8], className: 'lbl t' + busType(b.route), interactive: false}); }
-    busLayer.addLayer(m);
-    if (id){ shown[id] = cur; live.push({id, b, m, cur, a: a0, d: d0}); }
+    const kind = isF ? 'F' : z >= 14 ? 'D' : 'C';
+    const fc = fresh(b)[0], t = busType(b.route), rot = Math.round((hd || 0) / 8) * 8;
+    const cs = kind === 'C' ? {radius: filter ? (z >= 13 ? 8 : 6) : z >= 15 ? 7 : z >= 13 ? 5 : 3, color: (filter || z >= 15) ? fc : '#0d1117', weight: (filter || z >= 15) ? 2.5 : 1, fillColor: r.color, fillOpacity: 1} : null;
+    const key = kind === 'C' ? JSON.stringify(cs) : t + '|' + rot + '|' + fc;
+    let e = pool.get(pid);
+    if (e && e.kind !== kind){ busLayer.removeLayer(e.m); pool.delete(pid); e = null; }
+    const icon = () => kind === 'F'
+      ? L.divIcon({className: 'bus', html: '<div class="fring"><div style="transform:rotate(' + rot + 'deg) scale(1.35)">' + busSvg(t, '#ffd54a') + '</div></div>', iconSize: [66, 66], iconAnchor: [33, 33]})
+      : busIcon(b, rot);
+    if (!e){
+      const m = kind === 'C' ? L.circleMarker(cur, cs) : L.marker(cur, {icon: icon(), zIndexOffset: kind === 'F' ? 3000 : 0});
+      e = {m, kind, key, tip: null, b};
+      m.bindPopup(() => popupHtml(e.b));
+      busLayer.addLayer(m); pool.set(pid, e);
+    } else {
+      if (e.key !== key){ if (kind === 'C'){ e.m.setStyle(cs); e.m.setRadius(cs.radius); } else e.m.setIcon(icon()); e.key = key; }
+      const ll = e.m.getLatLng();
+      if (Math.abs(ll.lat - cur[0]) > 1e-7 || Math.abs(ll.lng - cur[1]) > 1e-7) e.m.setLatLng(cur);
+      e.b = b;
+    }
+    // letrerito con el nombre de la ruta (máximo 150 para no llenar la pantalla)
+    let tip = null;
+    if (isF) tip = '📍 Siguiendo · ' + esc(r.short);
+    else if (showLbl && nl < 150){ nl++; tip = esc(r.short); }
+    if (tip !== e.tip){
+      if (e.tip != null) e.m.unbindTooltip();
+      if (tip != null) e.m.bindTooltip(tip, isF ? {permanent: true, direction: 'top', offset: [0, -34], className: 'lbl flw', interactive: false} : {permanent: true, direction: 'top', offset: [0, z >= 14 ? -16 : -8], className: 'lbl t' + busType(b.route), interactive: false});
+      e.tip = tip;
+    }
+    if (id){ shown[id] = cur; live.push({id, b, m: e.m, cur, a: a0, d: d0}); }
   }
+  for (const [pid, e] of pool) if (!seen.has(pid)){ if (e.m.isPopupOpen && e.m.isPopupOpen()) continue; busLayer.removeLayer(e.m); pool.delete(pid); }
   drawStops();
   drawRoute();
 }
 
+let stopsView = '';
 function drawStops(){
-  stopLayer.clearLayers();
-  if (map.getZoom() < 16) return;
-  const bd = map.getBounds();
+  const bd = map.getBounds(), z = map.getZoom();
+  const v = z < 16 ? 'off' : z + '|' + bd.toBBoxString() + '|' + stops.length;
+  if (v === stopsView) return; // no se movió el mapa: los paraderos ya están pintados
+  stopsView = v; stopLayer.clearLayers();
+  if (z < 16) return;
   let n = 0;
   for (const s of stops){
     if (!bd.contains([s[2], s[3]])) continue;
@@ -857,7 +893,7 @@ function loadPath(rid){
   if (!(rid in pathCache)) pathCache[rid] = fetch('data/r/' + String(rid).replace(/[^\w-]/g, '') + '.json').then(r => r.ok ? r.json() : []).then(ds => (pathSync[rid] = ds.map(prepPath))).catch(() => []);
   return pathCache[rid];
 }
-function prepPath(d){ const c = [0]; for (let i = 1; i < d.s.length; i++) c.push(c[i - 1] + dist(d.s[i - 1][0], d.s[i - 1][1], d.s[i][0], d.s[i][1])); d.c = c; return d; }
+function prepPath(d){ let a = 90, b = 180, c2 = -90, e = -180; for (const p of d.s){ if (p[0] < a) a = p[0]; if (p[1] < b) b = p[1]; if (p[0] > c2) c2 = p[0]; if (p[1] > e) e = p[1]; } d.bb = [a - 0.001, b - 0.001, c2 + 0.001, e + 0.001]; const c = [0]; for (let i = 1; i < d.s.length; i++) c.push(c[i - 1] + dist(d.s[i - 1][0], d.s[i - 1][1], d.s[i][0], d.s[i][1])); d.c = c; return d; }
 // Ubica un punto sobre el recorrido: cuántos metros lleva desde el inicio y qué tan lejos está de la línea
 function project(d, lat, lon){
   const k = Math.cos(lat * Math.PI / 180);
@@ -1027,6 +1063,7 @@ function matchBus(b, ds){
   const id = b.id || b.plate, prevI = id && track[id] ? track[id][6] : null;
   let best = null;
   ds.forEach((d, i) => {
+    if (d.bb && (b.lat < d.bb[0] || b.lon < d.bb[1] || b.lat > d.bb[2] || b.lon > d.bb[3])) return; // muy lejos de este recorrido
     const p = project(d, b.lat, b.lon);
     if (p.off > 80) return;
     let score = p.off;
