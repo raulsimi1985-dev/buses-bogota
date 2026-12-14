@@ -79,6 +79,9 @@ dialog button.sec{background:var(--line)}
 .eta{font-weight:800;white-space:nowrap;display:inline-block;padding:3px 9px;border-radius:10px;font-size:15px;background:#2ea04322;color:#2ea043}
 .rarr{font-size:10px;line-height:14px;width:14px;height:14px;text-align:center;text-shadow:0 0 2px #fff,0 0 2px #fff}
 .bico{display:inline-block;vertical-align:middle;margin-right:6px;transform:rotate(90deg) scale(.8)}
+.hw{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 10px;margin-bottom:6px;font-size:14px}
+.bunch{margin-top:6px;padding:6px 8px;border-radius:10px;background:#d2992222;color:var(--ink);font-size:13px}
+.pg{display:inline-block;font-size:12px;font-weight:700;padding:1px 6px;border-radius:8px;background:#d2992233;color:#b07d10}
 .eta.mid{background:#d2992222;color:#b07d10}.eta.far{background:var(--line);color:var(--mute)}
 body:not(.day) .eta{color:#7ee787}body:not(.day) .eta.mid{color:#e3b341}
 .row{box-shadow:0 1px 3px rgba(0,0,0,.08);border-radius:14px;padding:12px 14px}
@@ -863,6 +866,36 @@ async function drawRoute(){
   renderRoutePanel();
 }
 
+// ---------- ⏱ Frecuencia real y 🚌🚌 buses pegados ----------
+// on: buses de un mismo sentido ordenados por cuánto llevan del recorrido
+function headway(d, on, troncal){
+  const base = troncal ? 6.5 : 4.2;
+  const sp = on.map(x => x.b.speed).filter(v => v > 1.5);
+  const v = sp.length ? (sp.reduce((a, b) => a + b, 0) / sp.length + base) / 2 : base;
+  const gaps = [];
+  for (let i = 1; i < on.length; i++) gaps.push(on[i].a - on[i - 1].a);
+  const sorted = gaps.slice().sort((a, b) => a - b), med = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
+  const every = med / v / 60;
+  // grupos de buses a menos de 450 m uno del otro (o menos de 1/4 de la separación normal)
+  const lim = Math.max(250, Math.min(450, med / 4 || 450)), groups = [];
+  let cur = on.length ? [on[0]] : [];
+  for (let i = 1; i < on.length; i++){
+    if (gaps[i - 1] <= lim) cur.push(on[i]);
+    else { if (cur.length >= 2) groups.push(cur); cur = [on[i]]; }
+  }
+  if (cur.length >= 2) groups.push(cur);
+  for (const g of groups){ // cuánto tarda el siguiente bus después del grupo (el que viene detrás)
+    const first = on.indexOf(g[0]);
+    if (first > 0) g.gapAfter = (g[0].a - on[first - 1].a) / v / 60;
+  }
+  return {every, groups};
+}
+function nearStopName(d, a){
+  if (!d.pa) stopsBetween(d, 0, 0);
+  let best = null; d.pa.forEach((x, i) => { if (x >= 0 && (best == null || Math.abs(x - a) < Math.abs(d.pa[best] - a))) best = i; });
+  const st = best != null && stopById[d.p[best]]; return st ? st[1] : '';
+}
+
 // ---------- Panel de la ruta: todos sus buses, por dónde van y cuánto les falta ----------
 function renderRoutePanel(){
   if (!filter){ $('routePanel').innerHTML = ''; return; }
@@ -893,9 +926,24 @@ function renderRoutePanel(){
     return {b, r, where, toMe, col};
   }).sort((x, y) => (x.toMe ?? 1e9) - (y.toMe ?? 1e9));
   const legend = routeDirs.map(rd => '<span style="display:inline-flex;align-items:center;gap:4px;margin-right:10px"><i style="width:18px;height:5px;border-radius:3px;background:' + rd.color + ';display:inline-block"></i>hacia ' + esc(rd.to) + '</span>').join('');
-  $('routePanel').innerHTML = '<h3>' + esc(name) + ' · ' + list.length + ' buses en vía</h3>' + (legend ? '<div class="muted" style="margin-bottom:6px">' + legend + '</div>' : '') +
+  // ⏱ Cada cuánto pasa de verdad y 🚌🚌 buses pegados, por sentido
+  const bunchIds = new Set(), info = [];
+  for (const rd of routeDirs){
+    const on = list.filter(b => b.m && b.m.d === rd.d).map(b => ({b, a: projAlong(b)})).sort((x, y) => x.a - y.a);
+    const tr = isTroncal(rd.rid);
+    const st = headway(rd.d, on, tr);
+    let txt = '<i style="width:14px;height:5px;border-radius:3px;background:' + rd.color + ';display:inline-block;margin-right:6px"></i><b>Hacia ' + esc(rd.to) + ':</b> ';
+    txt += on.length >= 2 ? 'pasa cada <span class="' + etaCls(st.every * 0.6) + '">~' + etaTxt(st.every) + '</span> · ' + on.length + ' buses' : on.length === 1 ? 'solo 1 bus en vía' : 'sin buses en vía';
+    for (const g of st.groups){
+      g.forEach(x => bunchIds.add(x.b.id || x.b.plate));
+      const near = nearStopName(rd.d, g[0].a);
+      txt += '<div class="bunch">' + '🚌'.repeat(Math.min(g.length, 4)) + ' <b>' + g.length + ' buses pegados</b>' + (near ? ' cerca de ' + esc(near) : '') + (g.gapAfter ? ' · detrás de ellos el siguiente va a ~' + etaTxt(g.gapAfter) : '') + '</div>';
+    }
+    info.push('<div class="hw">' + txt + '</div>');
+  }
+  $('routePanel').innerHTML = '<h3>' + esc(name) + ' · ' + list.length + ' buses en vía</h3>' + info.join('') +
     '<div class="list">' + (rows.map(x => '<div class="row" data-bus="' + esc(x.b.id || x.b.plate) + '" style="' + (x.col ? 'border-left:5px solid ' + x.col : '') + '"><b>' + busMini(x.b.route) + fresh(x.b)[1] + ' <span class="tag" style="background:' + esc(x.r.color) + ';padding:2px 8px">' + esc(x.r.short) + '</span> ' + esc(x.r.long || '') +
-      '<br><span class="muted">' + esc(x.where) + (x.b.plate ? ' · ' + esc(x.b.plate) : '') + '</span>' + delayHtml(x.b).replace('<br>', ' ') + '</b>' +
+      '<br><span class="muted">' + esc(x.where) + (x.b.plate ? ' · ' + esc(x.b.plate) : '') + '</span>' + (bunchIds.has(x.b.id || x.b.plate) ? ' <span class="pg">🚌🚌 pegado</span>' : '') + delayHtml(x.b).replace('<br>', ' ') + '</b>' +
       '<small>' + (x.toMe != null ? 'a su paradero<br><span class="' + etaCls(x.toMe) + '">' + etaTxt(x.toMe) + '</span>' : '') + '</small></div>').join('') || '<div class="muted">No hay buses de esta ruta en vía ahora mismo.</div>') + '</div>';
 }
 $('routePanel').addEventListener('click', e => {
@@ -1116,13 +1164,29 @@ async function showStop(sid){
   $('stopEta').innerHTML = '<div class="muted">Calculando…</div>';
   const list = await arrivals(sid);
   if (openStop !== sid) return;
+  // por ruta: cada cuánto pasa y si vienen pegados
+  const byR = {};
+  for (const x of list){ (byR[busLabel(x.b).short] ||= []).push(x); }
+  const notes = [], together = new Set();
+  for (const k in byR){
+    const L = byR[k];
+    for (let i = 1; i < L.length; i++) if (L[i].min - L[i - 1].min <= 1.5){ together.add(L[i]); together.add(L[i - 1]); }
+    const diffs = []; for (let i = 1; i < L.length; i++) diffs.push(L[i].min - L[i - 1].min);
+    if (L.length >= 2 && together.has(L[0]) && together.has(L[1])){
+      let j = 1; while (j + 1 < L.length && L[j + 1].min - L[j].min <= 1.5) j++;
+      const after = L[j + 1];
+      notes.push('<div class="bunch">🚌🚌 <b>Vienen ' + (j + 1) + ' ' + esc(k) + ' juntos</b> en ' + etaTxt(L[0].min) + '. ' + (after ? 'Si los deja pasar, el siguiente llega en ' + etaTxt(after.min) + '.' : 'Después de ellos no veo otro cerca.') + '</div>');
+    }
+    if (diffs.length >= 2){ const sd = diffs.filter(x => x > 1.5).sort((a, b) => a - b); if (sd.length) L.every = sd[Math.floor(sd.length / 2)]; }
+  }
   const seenR = {};
   const rows = list.filter(x => { const k = routeInfo(x.rid).short; seenR[k] = (seenR[k] || 0) + 1; return seenR[k] <= 2; }).slice(0, 10);
   $('stopEta').innerHTML = rows.length ? rows.map(x => { const r = busLabel(x.b), rg = routeInfo(x.rid);
     const dl = busDelay(x.b), dtx = dl != null && Math.abs(dl) >= 120 ? ' <span style="color:' + (dl > 0 ? 'var(--warn)' : 'var(--acc)') + '">' + (dl > 0 ? '+' : '−') + Math.round(Math.abs(dl) / 60) + ' min</span>' : '';
-    return '<div class="row" data-lat="' + x.b.lat + '" data-lon="' + x.b.lon + '"><b>' + busMini(x.rid) + '<span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> ' + fresh(x.b)[1] + ' <span class="muted">' + kmTxt(x.left) + (x.nStops ? ' · ' + x.nStops + ' paradas' : '') + '</span>' + dtx + '</b>' +
+    return '<div class="row" data-lat="' + x.b.lat + '" data-lon="' + x.b.lon + '"><b>' + busMini(x.rid) + '<span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> ' + fresh(x.b)[1] + ' <span class="muted">' + kmTxt(x.left) + (x.nStops ? ' · ' + x.nStops + ' paradas' : '') + (byR[r.short] && byR[r.short].every ? ' · pasa cada ~' + etaTxt(byR[r.short].every) : '') + '</span>' + (together.has(x) ? ' <span class="pg">🚌🚌 pegado</span>' : '') + dtx + '</b>' +
       '<span><span class="' + etaCls(x.min) + '">' + etaTxt(x.min) + '</span> <button class="mini" data-alarm="' + esc(sid) + '|' + esc(rg.short) + '|' + esc(r.short) + '">🔔</button> <button class="mini" data-leave="' + esc(sid) + '|' + esc(rg.short) + '|' + esc(r.short) + '">⏰</button></span></div>'; }).join('')
     : '<div class="muted">No veo buses acercándose a este paradero ahora mismo.</div>';
+  if (notes.length) $('stopEta').insertAdjacentHTML('afterbegin', notes.join(''));
 }
 $('stopClose').addEventListener('click', () => { openStop = null; $('stopDlg').close(); });
 $('stopDlg').addEventListener('close', () => { openStop = null; });
