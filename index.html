@@ -282,8 +282,10 @@ function routeInfo(id){
 }
 
 // ---------- Lector de protobuf (GTFS Realtime) ----------
+let dvB = null, dvV = null;
 function readMsg(b, start, end, cb){
-  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (dvB !== b){ dvB = b; dvV = new DataView(b.buffer, b.byteOffset, b.byteLength); }
+  const dv = dvV;
   let p = start;
   const varint = () => { let r = 0, m = 1, x; do { x = b[p++]; r += (x & 127) * m; m *= 128; } while (x >= 128); return r; };
   while (p < end){
@@ -1177,6 +1179,23 @@ function decodeTrips(b){
   });
   return {td, vd, cx, gh};
 }
+let tripWorker = null;
+function decodeTripsBg(b){
+  try {
+    if (!tripWorker){
+      const src = 'const td_ = new TextDecoder(); const str = (b, r) => td_.decode(b.subarray(r[0], r[1]));\n' +
+        'const sint = ' + sint.toString() + ';\nlet dvB = null, dvV = null;\n' + readMsg.toString() + '\n' + decodeTrips.toString() +
+        '\nonmessage = e => { try { postMessage(decodeTrips(new Uint8Array(e.data))); } catch(err){ postMessage({error: String(err)}); } };';
+      tripWorker = new Worker(URL.createObjectURL(new Blob([src], {type: 'text/javascript'})));
+    }
+    return new Promise((ok, bad) => {
+      const t = setTimeout(() => bad(new Error('tiempo')), 30000);
+      tripWorker.onmessage = e => { clearTimeout(t); e.data && e.data.error ? bad(new Error(e.data.error)) : ok(e.data); };
+      const buf = b.byteOffset === 0 && b.byteLength === b.buffer.byteLength ? b.buffer : b.slice().buffer;
+      tripWorker.postMessage(buf, [buf]);
+    });
+  } catch(e){ return Promise.resolve(decodeTrips(b)); }
+}
 async function loadTrips(){
   if (document.hidden) return;
   for (const s of sources()){
@@ -1184,7 +1203,7 @@ async function loadTrips(){
       const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 25000);
       const r = await fetch(s.url(TRIPS + '?t=' + Date.now()), {signal: ctl.signal, cache: 'no-store'}); clearTimeout(t);
       if (!r.ok) continue;
-      const x = decodeTrips(await ungzip(await r.arrayBuffer()));
+      const x = await decodeTripsBg(await ungzip(await r.arrayBuffer()));
       tripDelay = x.td; vehDelay = x.vd; canceled = x.cx; ghosts = x.gh; if (filter) renderRoutePanel(); return;
     } catch(e){}
   }
@@ -1790,7 +1809,7 @@ renderFavs(); checkDest(); pushStatus();
 refresh();
 setInterval(refresh, POLL);
 dataReady.then(loadAlerts); setInterval(loadAlerts, 120000);
-setTimeout(loadTrips, 8000); setInterval(loadTrips, 300000);
+setTimeout(loadTrips, 20000); setInterval(loadTrips, 300000);
 setInterval(tick, 5000);
 loadOcc(); setInterval(loadOcc, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
