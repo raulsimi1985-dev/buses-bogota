@@ -21,6 +21,8 @@ function buses(b) {
         if (f3 === 8 && w3 === 2) readMsg(b, v3[0], v3[1], (f4, w4, v4) => { if (f4 === 1 && w4 === 2) x.vid = str(b, v4); if (f4 === 3 && w4 === 2) x.plate = str(b, v4); });
         if (f3 === 7 && w3 === 2) x.stop = str(b, v3);
         if (f3 === 5 && w3 === 0) x.ts = v3;
+        if (f3 === 9 && w3 === 0) x.occ = v3;
+        if (f3 === 10 && w3 === 0) x.pct = v3;
       });
     });
     if (x.lat && x.lon) out.push(x);
@@ -145,13 +147,30 @@ export default {
       if (q.get('vapid')) { if (!env.ALARMS) return out({error:'falta ALARMS'}, 500); return out({key:(await vapidKeys(env)).pub}); }
       if (q.get('alarm') && req.method === 'POST') { if (!env.ALARMS) return out({error:'falta ALARMS'}, 500); const a = await req.json(); await saveAlarm(env, a); return out({ok:true}); }
       if (q.get('test') && req.method === 'POST') { const a = await req.json(); return out({status: await sendPush(env, a.sub, {title:'🚌 Buses Bogotá', body:'¡Listo! Los avisos con la app cerrada funcionan.'})}); }
+      // ¿Qué tan lleno va? Reportes de los usuarios (duran 15 min)
+      if (q.get('lleno')) {
+        if (!env.ALARMS) return out({error:'falta ALARMS'}, 500);
+        let r = await env.ALARMS.get('lleno', 'json') || {};
+        const now = Date.now();
+        for (const k in r) if (now - r[k][1] > 15 * 60000) delete r[k];
+        if (req.method === 'POST') {
+          const a = await req.json(), n = Math.max(0, Math.min(2, Math.round(+a.n || 0))), id = String(a.id || '').slice(0, 40);
+          if (id) {
+            const old = r[id], recent = old && now - old[1] < 15 * 60000;
+            // si ya había reporte, se promedia con el nuevo (redondeando hacia lo más lleno)
+            r[id] = recent ? [Math.round((old[0] * old[2] + n) / (old[2] + 1) + 0.01), now, old[2] + 1] : [n, now, 1];
+            await env.ALARMS.put('lleno', JSON.stringify(r));
+          }
+        }
+        return out({r});
+      }
       if (q.get('tm')) {
         const r = await fetch('https://gtfs.transmilenio.gov.co/positions.pb', {cf:{cacheTtl:10, cacheEverything:true}});
         if (!r.ok) return out({error:'HTTP '+r.status}, 502);
         const f = buses(new Uint8Array(await r.arrayBuffer()));
         const box = q.get('box') ? q.get('box').split(',').map(Number) : null, rs = q.get('routes') ? q.get('routes').split(',') : null;
         const b = f.out.filter(x => (!rs || rs.includes(x.route)) && (!box || (x.lat >= box[0] && x.lon >= box[1] && x.lat <= box[2] && x.lon <= box[3])))
-          .map(x => [x.route || '', Math.round(x.lat * 1e5) / 1e5, Math.round(x.lon * 1e5) / 1e5, x.plate || '', x.stop || '', x.ts || 0, x.id || '', x.trip || '', x.vid || '']);
+          .map(x => [x.route || '', Math.round(x.lat * 1e5) / 1e5, Math.round(x.lon * 1e5) / 1e5, x.plate || '', x.stop || '', x.ts || 0, x.id || '', x.trip || '', x.vid || '', x.occ ?? null, x.pct ?? null]);
         return out({ts:f.ts, total:f.out.length, b});
       }
       const u = q.get('u');

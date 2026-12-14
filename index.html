@@ -312,6 +312,8 @@ function decodeFeed(b){
           if (w3 === 2 && f3 === 8) readMsg(b, v3[0], v3[1], (f4, w4, v4) => { if (w4 === 2 && f4 === 1) e.vid = str(b, v4); if (w4 === 2 && f4 === 2) e.label = str(b, v4); if (w4 === 2 && f4 === 3) e.plate = str(b, v4); });
           if (w3 === 2 && f3 === 7) e.stop = str(b, v3);
           if (w3 === 0 && f3 === 5) e.ts = v3;
+          if (w3 === 0 && f3 === 9) e.occ = v3;   // qué tan lleno va (estándar GTFS)
+          if (w3 === 0 && f3 === 10) e.pct = v3;  // porcentaje de ocupación
         });
       });
       if (e.lat && e.lon) out.push(e);
@@ -369,7 +371,7 @@ async function routeBuses(rids){
   try {
     const r = await fetch(googleUrl() + '&routes=' + enc(key) + '&t=' + Date.now(), {cache: 'no-store'});
     const d = await r.json();
-    const list = (d.b || []).map(a => ({route: a[0], lat: a[1], lon: a[2], plate: a[3], stop: a[4], ts: a[5], id: a[6] || a[3], trip: a[7] || '', vid: a[8] || ''}));
+    const list = (d.b || []).map(a => ({route: a[0], lat: a[1], lon: a[2], plate: a[3], stop: a[4], ts: a[5], id: a[6] || a[3], trip: a[7] || '', vid: a[8] || '', occ: a[9] ?? undefined, pct: a[10] ?? undefined}));
     updateTrack(list);
     for (const b of list) if (pathSync[b.route] && pathSync[b.route].length) matchBus(b, pathSync[b.route]);
     routeBusCache[key] = {t: Date.now(), list};
@@ -388,7 +390,7 @@ async function getGoogle(url){
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
     if (!d.total) throw new Error('vacío');
-    return {ts: d.ts, total: d.total, buses: d.b.map(a => ({route: a[0], lat: a[1], lon: a[2], plate: a[3], stop: a[4], ts: a[5], id: a[6] || a[3], trip: a[7] || '', vid: a[8] || ''}))};
+    return {ts: d.ts, total: d.total, buses: d.b.map(a => ({route: a[0], lat: a[1], lon: a[2], plate: a[3], stop: a[4], ts: a[5], id: a[6] || a[3], trip: a[7] || '', vid: a[8] || '', occ: a[9] ?? undefined, pct: a[10] ?? undefined}))};
   } finally { clearTimeout(t); }
 }
 
@@ -545,6 +547,7 @@ async function refresh(){
       try { const extra = await routeBuses([followRoute]); const fb = extra.find(x => (x.id || x.plate) === followId); if (fb) f.buses.push(fb); } catch(e){}
     }
     updateTrack(f.buses);
+    occFeedCheck(f.buses);
     buses = f.buses; feedTs = f.ts || Date.now() / 1000; lastErr = ''; setTimeout(showNearBuses, 0);
     for (const b of buses) if (pathSync[b.route] && pathSync[b.route].length) matchBus(b, pathSync[b.route]);
     buildTraffic(); checkLearned(); draw(); tick(); updateFollow(); checkAlarm(); if (openStop) showStop(openStop);
@@ -560,6 +563,49 @@ function alive(b){ return !b.ts || Date.now() / 1000 - b.ts < 600; }
 let filterName = null; // ej. "B118" cuando la ruta real es la doble CB118
 function visibleBuses(){ return buses.filter(b => alive(b) && (!filter || (filter.includes(b.route) && (!filterName || routeInfo(b.route).short === filterName || !b.m || busLabel(b).short === filterName)))); }
 
+// ---------- ¿Qué tan lleno va? ----------
+// 1) Si TransMilenio manda la ocupación, se usa esa.  2) Si no, lo que reportan los usuarios (vale 15 min).
+// 3) Si no hay nada, un cálculo por hora pico (se dice claramente que es un estimado).
+const OCC = [['🟢', 'Va suave', '#2ea043'], ['🟡', 'Medio, de pie', '#d29922'], ['🔴', 'Va lleno', '#f85149']];
+let occReports = {}, occFeedOk = false;
+function occFeedCheck(list){
+  // Algunos sistemas mandan "vacío" a todos los buses aunque no midan: solo se cree si hay variedad.
+  const v = new Set(); for (const b of list) if (b.occ != null || b.pct != null) v.add(b.pct != null ? 'p' + Math.round(b.pct / 25) : b.occ);
+  occFeedOk = v.size > 1;
+}
+function occInfo(b){
+  const id = b.id || b.plate;
+  if (occFeedOk){
+    let n = null;
+    if (b.pct != null) n = b.pct < 45 ? 0 : b.pct < 80 ? 1 : 2;
+    else if (b.occ != null && b.occ <= 6) n = b.occ <= 1 ? 0 : b.occ <= 3 ? 1 : 2;
+    if (n != null) return {n, src: 'TransMilenio' + (b.pct != null ? ' · ' + Math.round(b.pct) + '%' : ''), sure: true};
+  }
+  const r = id && occReports[id];
+  if (r && Date.now() - r[1] < 15 * 60000) return {n: r[0], src: 'reportado ' + (r[2] > 1 ? 'por ' + r[2] + ' personas ' : '') + 'hace ' + Math.max(1, Math.round((Date.now() - r[1]) / 60000)) + ' min', sure: true};
+  const d = new Date(), h = d.getHours() + d.getMinutes() / 60, wd = d.getDay() >= 1 && d.getDay() <= 5;
+  const peak = wd && ((h >= 5.5 && h < 8.5) || (h >= 16.5 && h < 19.5));
+  const mid = (wd && ((h >= 8.5 && h < 10) || (h >= 12 && h < 14) || (h >= 15.5 && h < 16.5) || (h >= 19.5 && h < 20.5))) || (d.getDay() === 6 && h >= 9 && h < 14);
+  return {n: peak ? 2 : mid ? 1 : 0, src: 'estimado por la hora', sure: false};
+}
+function occBadge(b){ const o = occInfo(b); return o.sure ? ' <span title="' + esc(OCC[o.n][1]) + '">' + OCC[o.n][0] + '</span>' : ''; }
+function occBox(b){
+  const id = b.id || b.plate, o = occInfo(b);
+  return '<div data-occbox="' + esc(id || '') + '" style="margin-top:6px"><b style="color:' + OCC[o.n][2] + '">' + OCC[o.n][0] + ' ' + (o.sure ? OCC[o.n][1] : 'Probablemente ' + OCC[o.n][1].toLowerCase()) + '</b> <span class="muted">(' + esc(o.src) + ')</span>' +
+    (id ? '<br><span class="muted">¿Va en este bus? Cuéntele a los demás:</span><br>' + OCC.map((x, i) => '<button class="pbtn" style="background:' + x[2] + ';padding:4px 8px" data-occ="' + esc(id) + '|' + i + '">' + x[0] + ' ' + x[1].replace('Va ', '').replace('Medio, de pie', 'Medio') + '</button>').join(' ') : '') + '</div>';
+}
+async function loadOcc(){
+  try {
+    const r = await fetch(WORKER + '?lleno=1&t=' + Date.now(), {cache: 'no-store'});
+    const d = await r.json(); if (d && d.r) occReports = d.r;
+  } catch(e){}
+}
+async function sendOcc(id, n){
+  occReports[id] = [n, Date.now(), 1];
+  document.querySelectorAll('[data-occbox]').forEach(el => { if (el.dataset.occbox === id){ const b = buses.find(x => (x.id || x.plate) === id); if (b) el.outerHTML = occBox(b); } });
+  try { await fetch(WORKER + '?lleno=1', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id, n, dev: devId})}); } catch(e){}
+}
+
 function popupHtml(b){
   const r = busLabel(b);
   const st = b.stop && stopById[b.stop];
@@ -569,7 +615,7 @@ function popupHtml(b){
     (b.head != null ? '<br><span class="muted">Va hacia el ' + ['norte','nororiente','oriente','suroriente','sur','suroccidente','occidente','noroccidente'][Math.round(b.head / 45) % 8] + '</span>' : '') +
     (b.plate ? '<br><span class="muted">Placa ' + esc(b.plate) + '</span>' : '') +
     (age ? '<br><span class="muted">' + fresh(b)[1] + ' Reportó ' + age + ' · ' + fresh(b)[2] + '</span>' : '') +
-    delayHtml(b) +
+    delayHtml(b) + occBox(b) +
     ((b.id || b.plate) ? '<br><button class="pbtn" data-follow="' + esc(b.id || b.plate) + '">' + (followId === (b.id || b.plate) ? '✋ Dejar de seguir' : '📍 Seguir este bus') + '</button> <button class="pbtn" style="background:#25d366" data-share="' + esc(b.id || b.plate) + '">📲 Compartir</button>' : '');
 }
 
@@ -947,7 +993,7 @@ function renderRoutePanel(){
     info.push('<div class="hw">' + txt + '</div>');
   }
   $('routePanel').innerHTML = '<h3>' + esc(name) + ' · ' + list.length + ' buses en vía</h3>' + ghostNote(filter, name) + info.join('') +
-    '<div class="list">' + (rows.map(x => '<div class="row" data-bus="' + esc(x.b.id || x.b.plate) + '" style="' + (x.col ? 'border-left:5px solid ' + x.col : '') + '"><b>' + busMini(x.b.route) + fresh(x.b)[1] + ' <span class="tag" style="background:' + esc(x.r.color) + ';padding:2px 8px">' + esc(x.r.short) + '</span> ' + esc(x.r.long || '') +
+    '<div class="list">' + (rows.map(x => '<div class="row" data-bus="' + esc(x.b.id || x.b.plate) + '" style="' + (x.col ? 'border-left:5px solid ' + x.col : '') + '"><b>' + busMini(x.b.route) + fresh(x.b)[1] + occBadge(x.b) + ' <span class="tag" style="background:' + esc(x.r.color) + ';padding:2px 8px">' + esc(x.r.short) + '</span> ' + esc(x.r.long || '') +
       '<br><span class="muted">' + esc(x.where) + (x.b.plate ? ' · ' + esc(x.b.plate) : '') + '</span>' + (bunchIds.has(x.b.id || x.b.plate) ? ' <span class="pg">🚌🚌 pegado</span>' : '') + delayHtml(x.b).replace('<br>', ' ') + '</b>' +
       '<small>' + (x.toMe != null ? 'a su paradero<br><span class="' + etaCls(x.toMe) + '">' + etaTxt(x.toMe) + '</span>' : '') + '</small></div>').join('') || '<div class="muted">No hay buses de esta ruta en vía ahora mismo.</div>') + '</div>';
 }
@@ -1286,6 +1332,7 @@ setInterval(() => {
 document.addEventListener('click', e => {
   const f = e.target.closest('[data-follow]'); if (f){ e.preventDefault(); followBus(f.dataset.follow); return; }
   const sh = e.target.closest('[data-share]'); if (sh){ e.preventDefault(); shareBus(sh.dataset.share); return; }
+  const oc = e.target.closest('[data-occ]'); if (oc){ e.preventDefault(); e.stopPropagation(); const i = oc.dataset.occ.lastIndexOf('|'); sendOcc(oc.dataset.occ.slice(0, i), +oc.dataset.occ.slice(i + 1)); return; }
   const lv = e.target.closest('[data-leave]'); if (lv){ e.preventDefault(); e.stopPropagation(); const [sid, short, label] = lv.dataset.leave.split('|'); $('stopDlg').close(); setLeave(sid, short, label); return; }
   const a = e.target.closest('[data-alarm]'); if (a){ e.preventDefault(); e.stopPropagation(); const [sid, short, label] = a.dataset.alarm.split('|'); setAlarm(sid, short, label); $('stopDlg').close(); return; }
   const r = e.target.closest('[data-route]'); if (r){ e.preventDefault(); $('stopDlg').close(); $('q').value = routeInfo(r.dataset.route.split(',')[0]).short; setFilter(r.dataset.route.split(',')); return; }
@@ -1703,6 +1750,7 @@ setInterval(refresh, POLL);
 dataReady.then(loadAlerts); setInterval(loadAlerts, 120000);
 setTimeout(loadTrips, 8000); setInterval(loadTrips, 300000);
 setInterval(tick, 5000);
+loadOcc(); setInterval(loadOcc, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
