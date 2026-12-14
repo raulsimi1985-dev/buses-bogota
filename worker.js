@@ -109,8 +109,16 @@ async function checkAlarms(env){
         let fire = false, title = '', body = '';
         if (eta != null && a.kind === 'bus' && eta <= a.thr){ fire = true; title = '🚌 ¡Ya viene su ' + a.label + '!'; body = 'Llega a ' + a.stop + ' en unos ' + Math.max(1, Math.round(eta)) + ' min.'; }
         if (eta != null && a.kind === 'salir' && eta - a.walk <= 1.5 && eta >= a.walk - 2){ fire = true; title = '⏰ ¡Salga ya!'; body = 'El ' + a.label + ' pasa por ' + a.stop + ' en unos ' + Math.round(eta) + ' min y usted tarda ' + Math.round(a.walk) + ' caminando.'; }
-        if (fire){ try { await sendPush(env, a.sub, {title, body, tag: 'bus-' + a.id}); } catch (e) {} changed = true; }
-        else keep.push(a);
+        if (fire){ try { await sendPush(env, a.sub, {title, body, tag: 'cuenta-' + a.id}); } catch (e) {} changed = true; }
+        else {
+          keep.push(a);
+          // ⏳ cuenta regresiva: se actualiza cada minuto en silencio (la misma notificación)
+          const left = eta == null ? null : a.kind === 'salir' ? eta - a.walk : eta;
+          if (left != null && left <= 20){
+            const t = a.kind === 'salir' ? '⏳ Salga en ' + Math.max(1, Math.round(left)) + ' min' : '⏳ ' + a.label + ' llega en ' + Math.max(1, Math.round(eta)) + ' min';
+            try { await sendPush(env, a.sub, {title: t, body: (a.kind === 'salir' ? 'El ' + a.label + ' pasa por ' : 'A ') + a.stop, tag: 'cuenta-' + a.id, silent: true}); } catch (e) {}
+          }
+        }
       }
       list = keep;
     }

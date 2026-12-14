@@ -80,6 +80,7 @@ dialog button.sec{background:var(--line)}
 .rarr{font-size:10px;line-height:14px;width:14px;height:14px;text-align:center;text-shadow:0 0 2px #fff,0 0 2px #fff}
 .bico{display:inline-block;vertical-align:middle;margin-right:6px;transform:rotate(90deg) scale(.8)}
 .hw{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 10px;margin-bottom:6px;font-size:14px}
+.ghost{margin:6px 0;padding:6px 8px;border-radius:10px;background:#8b949e22;font-size:13px}
 .bunch{margin-top:6px;padding:6px 8px;border-radius:10px;background:#d2992222;color:var(--ink);font-size:13px}
 .pg{display:inline-block;font-size:12px;font-weight:700;padding:1px 6px;border-radius:8px;background:#d2992233;color:#b07d10}
 .eta.mid{background:#d2992222;color:#b07d10}.eta.far{background:var(--line);color:var(--mute)}
@@ -890,6 +891,10 @@ function headway(d, on, troncal){
   }
   return {every, groups};
 }
+function ghostNote(rids, name){
+  const n = [...new Set(rids)].reduce((a, r) => a + (ghosts[r] ? ghosts[r].length : 0), 0);
+  return n ? '<div class="ghost">👻 <b>' + esc(name) + ': ' + n + (n === 1 ? ' viaje programado no tiene bus' : ' viajes programados no tienen bus') + '</b> en vía ahora mismo. El horario dice que pasan, pero no hay bus asignado: no los espere.</div>' : '';
+}
 function nearStopName(d, a){
   if (!d.pa) stopsBetween(d, 0, 0);
   let best = null; d.pa.forEach((x, i) => { if (x >= 0 && (best == null || Math.abs(x - a) < Math.abs(d.pa[best] - a))) best = i; });
@@ -941,7 +946,7 @@ function renderRoutePanel(){
     }
     info.push('<div class="hw">' + txt + '</div>');
   }
-  $('routePanel').innerHTML = '<h3>' + esc(name) + ' · ' + list.length + ' buses en vía</h3>' + info.join('') +
+  $('routePanel').innerHTML = '<h3>' + esc(name) + ' · ' + list.length + ' buses en vía</h3>' + ghostNote(filter, name) + info.join('') +
     '<div class="list">' + (rows.map(x => '<div class="row" data-bus="' + esc(x.b.id || x.b.plate) + '" style="' + (x.col ? 'border-left:5px solid ' + x.col : '') + '"><b>' + busMini(x.b.route) + fresh(x.b)[1] + ' <span class="tag" style="background:' + esc(x.r.color) + ';padding:2px 8px">' + esc(x.r.short) + '</span> ' + esc(x.r.long || '') +
       '<br><span class="muted">' + esc(x.where) + (x.b.plate ? ' · ' + esc(x.b.plate) : '') + '</span>' + (bunchIds.has(x.b.id || x.b.plate) ? ' <span class="pg">🚌🚌 pegado</span>' : '') + delayHtml(x.b).replace('<br>', ' ') + '</b>' +
       '<small>' + (x.toMe != null ? 'a su paradero<br><span class="' + etaCls(x.toMe) + '">' + etaTxt(x.toMe) + '</span>' : '') + '</small></div>').join('') || '<div class="muted">No hay buses de esta ruta en vía ahora mismo.</div>') + '</div>';
@@ -1061,26 +1066,30 @@ function checkLearned(){
 
 // ---------- Precisión: retrasos y viajes cancelados (TransMilenio) ----------
 const TRIPS = 'https://gtfs.transmilenio.gov.co/tripupdates.pb';
-let tripDelay = {}, vehDelay = {}, canceled = {};
+let tripDelay = {}, vehDelay = {}, canceled = {}, ghosts = {};
 const sint = v => v > 2147483647 ? v - 18446744073709551616 : v;
 function decodeTrips(b){
-  const td = {}, vd = {}, cx = {};
+  const td = {}, vd = {}, cx = {}, gh = {}, now = Date.now() / 1000;
   readMsg(b, 0, b.length, (f, w, v) => {
     if (f !== 2 || w !== 2) return;
     readMsg(b, v[0], v[1], (f2, w2, v2) => {
       if (f2 !== 3 || w2 !== 2) return;
-      const u = {delay: null};
+      const u = {delay: null, tmin: Infinity, tmax: 0};
       readMsg(b, v2[0], v2[1], (f3, w3, v3) => {
         if (f3 === 1 && w3 === 2) readMsg(b, v3[0], v3[1], (f4, w4, v4) => { if (f4 === 1 && w4 === 2) u.trip = str(b, v4); if (f4 === 5 && w4 === 2) u.route = str(b, v4); if (f4 === 4 && w4 === 0) u.rel = v4; });
         if (f3 === 3 && w3 === 2) readMsg(b, v3[0], v3[1], (f4, w4, v4) => { if (f4 === 1 && w4 === 2) u.veh = str(b, v4); });
         if (f3 === 5 && w3 === 0) u.delay = sint(v3);
-        if (f3 === 2 && w3 === 2 && u.delay == null) readMsg(b, v3[0], v3[1], (f4, w4, v4) => { if ((f4 === 2 || f4 === 3) && w4 === 2 && u.delay == null) readMsg(b, v4[0], v4[1], (f5, w5, v5) => { if (f5 === 1 && w5 === 0) u.delay = sint(v5); }); });
+        if (f3 === 2 && w3 === 2) readMsg(b, v3[0], v3[1], (f4, w4, v4) => { if ((f4 === 2 || f4 === 3) && w4 === 2) readMsg(b, v4[0], v4[1], (f5, w5, v5) => {
+          if (f5 === 1 && w5 === 0 && u.delay == null) u.delay = sint(v5);
+          if (f5 === 2 && w5 === 0 && v5 > 1e9){ if (v5 < u.tmin) u.tmin = v5; if (v5 > u.tmax) u.tmax = v5; } }); });
       });
       if (u.rel === 3){ if (u.route) cx[u.route] = (cx[u.route] || 0) + 1; return; }
       if (u.delay != null){ if (u.trip) td[u.trip] = u.delay; if (u.veh) vd[u.veh] = u.delay; }
+      // 👻 viaje que según TransMilenio ya debería ir en camino, pero no tiene ningún bus asignado
+      if (!u.veh && u.route && u.tmin < now - 180 && u.tmax > now + 60) (gh[u.route] ||= []).push({trip: u.trip, t: u.tmin});
     });
   });
-  return {td, vd, cx};
+  return {td, vd, cx, gh};
 }
 async function loadTrips(){
   if (document.hidden) return;
@@ -1090,7 +1099,7 @@ async function loadTrips(){
       const r = await fetch(s.url(TRIPS + '?t=' + Date.now()), {signal: ctl.signal, cache: 'no-store'}); clearTimeout(t);
       if (!r.ok) continue;
       const x = decodeTrips(await ungzip(await r.arrayBuffer()));
-      tripDelay = x.td; vehDelay = x.vd; canceled = x.cx; return;
+      tripDelay = x.td; vehDelay = x.vd; canceled = x.cx; ghosts = x.gh; if (filter) renderRoutePanel(); return;
     } catch(e){}
   }
 }
@@ -1186,6 +1195,7 @@ async function showStop(sid){
     return '<div class="row" data-lat="' + x.b.lat + '" data-lon="' + x.b.lon + '"><b>' + busMini(x.rid) + '<span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> ' + fresh(x.b)[1] + ' <span class="muted">' + kmTxt(x.left) + (x.nStops ? ' · ' + x.nStops + ' paradas' : '') + (byR[r.short] && byR[r.short].every ? ' · pasa cada ~' + etaTxt(byR[r.short].every) : '') + '</span>' + (together.has(x) ? ' <span class="pg">🚌🚌 pegado</span>' : '') + dtx + '</b>' +
       '<span><span class="' + etaCls(x.min) + '">' + etaTxt(x.min) + '</span> <button class="mini" data-alarm="' + esc(sid) + '|' + esc(rg.short) + '|' + esc(r.short) + '">🔔</button> <button class="mini" data-leave="' + esc(sid) + '|' + esc(rg.short) + '|' + esc(r.short) + '">⏰</button></span></div>'; }).join('')
     : '<div class="muted">No veo buses acercándose a este paradero ahora mismo.</div>';
+  for (const n of Object.keys(groups)){ const g = ghostNote(groups[n], n); if (g) notes.push(g); }
   if (notes.length) $('stopEta').insertAdjacentHTML('afterbegin', notes.join(''));
 }
 $('stopClose').addEventListener('click', () => { openStop = null; $('stopDlg').close(); });
@@ -1217,13 +1227,15 @@ function setAlarm(sid, short, label){
 }
 $('alarmOff').addEventListener('click', () => { alarm = null; sendServerAlarm('bus', null); try { localStorage.removeItem('busAlarm'); } catch(e){} $('alarmBar').className = 'bar alarm'; });
 async function checkAlarm(){
-  if (!alarm){ $('alarmBar').className = 'bar alarm'; return; }
+  if (!alarm){ $('alarmBar').className = 'bar alarm'; cd.bus = null; countdown(); return; }
   const rids = (stopRoutes[alarm.sid] || []).filter(r => routeInfo(r).short === alarm.short);
   const list = await arrivals(alarm.sid, rids);
   const next = list[0];
   let txt = '🔔 ' + (alarm.label || alarm.short) + ' → ' + alarm.name + ': ';
   txt += next ? 'llega en ' + etaTxt(next.min) + ' (' + kmTxt(next.left) + ')' : 'esperando que se acerque uno…';
   $('alarmTxt').textContent = txt;
+  cd.bus = next ? {t: '⏳ ' + (alarm.label || alarm.short) + ' llega en ' + etaTxt(next.min), b: 'A ' + alarm.name + ' · va a ' + kmTxt(next.left) + (next.nStops ? ' · ' + next.nStops + ' paradas' : ''), m: next.min} : {t: '⏳ Esperando su ' + (alarm.label || alarm.short), b: 'Para ' + alarm.name, m: 99};
+  countdown();
   const ring = next && next.min <= alarm.min;
   $('alarmBar').className = 'bar alarm on' + (ring ? ' ring' : '');
   if (ring){
@@ -1605,6 +1617,19 @@ async function sendServerAlarm(kind, a){
     troncal: rids.some(isTroncal), until: Date.now() + 3 * 3600e3})}).catch(() => {});
 }
 
+// ---------- ⏳ Cuenta regresiva en la notificación (se actualiza sola, sin sonar) ----------
+const cd = {bus: null, leave: null};
+async function countdown(){
+  if (!('serviceWorker' in navigator) || !('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const x = cd.leave && (!cd.bus || cd.leave.m < cd.bus.m) ? cd.leave : cd.bus;
+    if (!x){ (await reg.getNotifications({tag: 'cuenta'})).forEach(n => n.close()); return; }
+    await reg.showNotification(x.t, {body: x.b, tag: 'cuenta', silent: true, renotify: false, requireInteraction: true, icon: 'icon-192.png', badge: 'icon-192.png'});
+  } catch(e){}
+}
+setInterval(() => { if (alarm) checkAlarm(); if (leave) checkLeave(); }, 30000);
+
 // ---------- ⏰ Hora de salir ----------
 let leave = null; try { leave = JSON.parse(localStorage.getItem('busLeave') || 'null'); } catch(e){}
 const leaveRang = {};
@@ -1622,7 +1647,7 @@ function setLeave(sid, short, label){
 }
 $('leaveOff').addEventListener('click', () => { leave = null; try { localStorage.removeItem('busLeave'); } catch(e){} sendServerAlarm('salir', null); checkLeave(); });
 async function checkLeave(){
-  if (!leave){ $('leaveBar').className = 'bar alarm'; return; }
+  if (!leave){ $('leaveBar').className = 'bar alarm'; cd.leave = null; countdown(); return; }
   const rids = (stopRoutes[leave.sid] || []).filter(r => routeInfo(r).short === leave.short);
   const next = (await arrivals(leave.sid, rids)).find(x => x.min >= leave.walk - 1);
   if (!next){ $('leaveTxt').textContent = '⏰ ' + leave.label + ' a ' + leave.name + ': esperando que se acerque uno…'; $('leaveBar').className = 'bar alarm on'; return; }
@@ -1630,6 +1655,7 @@ async function checkLeave(){
   $('leaveTxt').textContent = now ? '⏰ ¡Salga ya! El ' + leave.label + ' pasa por ' + leave.name + ' en ' + etaTxt(next.min) + ' (usted tarda ' + leave.walk + ' min)'
     : '⏰ Salga en ' + etaTxt(inMin) + ': el ' + leave.label + ' pasa por ' + leave.name + ' en ' + etaTxt(next.min);
   $('leaveBar').className = 'bar alarm on' + (now ? ' ring' : '');
+  cd.leave = {t: now ? '⏰ ¡Salga ya!' : '⏳ Salga en ' + etaTxt(inMin), b: 'El ' + leave.label + ' pasa por ' + leave.name + ' en ' + etaTxt(next.min), m: inMin}; countdown();
   const id = next.b.id || next.b.plate;
   if (now && !leaveRang[id]){
     leaveRang[id] = 1;
