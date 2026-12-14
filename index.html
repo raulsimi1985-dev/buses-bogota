@@ -207,13 +207,13 @@ const store = {get(k){try{return localStorage.getItem(k)}catch(e){return null}},
 const map = L.map('map', {zoomControl:false, preferCanvas:true}).setView([4.65, -74.09], 13);
 // Mapa limpio estilo "lienzo": calles y nombres, sin íconos de tiendas que distraigan
 const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/';
-const tileOpt = {maxZoom: 19, maxNativeZoom: 16, attribution: 'Mapa © Esri, HERE, Garmin, © OpenStreetMap · Datos: TRANSMILENIO S.A.'};
+const tileOpt = {maxZoom: 19, maxNativeZoom: 16, keepBuffer: 4, updateWhenZooming: false, attribution: 'Mapa © Esri, HERE, Garmin, © OpenStreetMap · Datos: TRANSMILENIO S.A.'};
 const tiles = {
   day: [L.tileLayer(ESRI + 'World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', tileOpt), L.tileLayer(ESRI + 'World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {...tileOpt, attribution: ''})],
   night: [L.tileLayer(ESRI + 'World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', tileOpt), L.tileLayer(ESRI + 'World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {...tileOpt, attribution: ''})]
 };
 // Cuando se acerca mucho (calles), el mapa detallado de OpenStreetMap muestra mejor las calles pequeñas
-const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, minZoom: 17, className: 'osm-tiles', attribution: '© OpenStreetMap'});
+const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, minZoom: 17, className: 'osm-tiles', keepBuffer: 2, updateWhenZooming: false, attribution: '© OpenStreetMap'});
 let tileMode = '';
 function setTiles(){
   const mode = document.body.classList.contains('day') ? 'day' : 'night';
@@ -665,7 +665,10 @@ function draw(){
   const z = map.getZoom(), bounds = map.getBounds().pad(0.2);
   const list = visibleBuses();
   if (followId){ const fb = buses.find(x => (x.id || x.plate) === followId); if (fb && !list.includes(fb)) list.push(fb); }
-  const showLbl = z >= 15 || (filter && list.length < 60);
+  const showLbl = z >= 16 || (filter && list.length < 60);
+  // los letreros se ponen primero a los buses del centro de la pantalla
+  const ctr = map.getCenter();
+  if (showLbl) list.sort((p, q) => ((p.lat - ctr.lat) ** 2 + (p.lon - ctr.lng) ** 2) - ((q.lat - ctr.lat) ** 2 + (q.lon - ctr.lng) ** 2));
   const seen = new Set();
   let nl = 0;
   for (const b of list){
@@ -678,7 +681,7 @@ function draw(){
     else if (b.m){ a0 = projAlong(b); d0 = b.m.d; }
     const hd = headingOf(b);
     const isF = followId && id === followId;
-    const kind = isF ? 'F' : z >= 14 ? 'D' : 'C';
+    const kind = isF ? 'F' : z >= 15 ? 'D' : 'C';
     const fc = fresh(b)[0], t = busType(b.route), rot = Math.round((hd || 0) / 8) * 8;
     const cs = kind === 'C' ? {radius: filter ? (z >= 13 ? 8 : 6) : z >= 15 ? 7 : z >= 13 ? 5 : 3, color: (filter || z >= 15) ? fc : '#0d1117', weight: (filter || z >= 15) ? 2.5 : 1, fillColor: r.color, fillOpacity: 1} : null;
     const key = kind === 'C' ? JSON.stringify(cs) : t + '|' + rot + '|' + fc;
@@ -701,10 +704,10 @@ function draw(){
     // letrerito con el nombre de la ruta (máximo 150 para no llenar la pantalla)
     let tip = null;
     if (isF) tip = '📍 Siguiendo · ' + esc(r.short);
-    else if (showLbl && nl < 150){ nl++; tip = esc(r.short); }
+    else if (showLbl && nl < 40){ nl++; tip = esc(r.short); }
     if (tip !== e.tip){
       if (e.tip != null) e.m.unbindTooltip();
-      if (tip != null) e.m.bindTooltip(tip, isF ? {permanent: true, direction: 'top', offset: [0, -34], className: 'lbl flw', interactive: false} : {permanent: true, direction: 'top', offset: [0, z >= 14 ? -16 : -8], className: 'lbl t' + busType(b.route), interactive: false});
+      if (tip != null) e.m.bindTooltip(tip, isF ? {permanent: true, direction: 'top', offset: [0, -34], className: 'lbl flw', interactive: false} : {permanent: true, direction: 'top', offset: [0, z >= 15 ? -16 : -8], className: 'lbl t' + busType(b.route), interactive: false});
       e.tip = tip;
     }
     if (id){ shown[id] = cur; live.push({id, b, m: e.m, cur, a: a0, d: d0}); }
@@ -1627,6 +1630,7 @@ $('q').addEventListener('focus', renderRecents);
 // ---------- 🚦 Mapa del trancón ----------
 const trafficLayer = L.layerGroup().addTo(map);
 let trafficOn = false;
+const trafficRenderer = L.canvas({pane: 'rutas'});
 function drawTraffic(){
   trafficLayer.clearLayers();
   if (!trafficOn) return;
@@ -1634,13 +1638,14 @@ function drawTraffic(){
   for (const [k, c] of traffic){ const key = k.slice(1); const x = cells.get(key) || [0, 0]; x[0] += c[0]; x[1] += c[1]; cells.set(key, x); }
   for (const [key, c] of cells){
     const v = c[0] / c[1]; const [y, x] = key.split(',').map(Number);
-    const color = v < 2.2 ? '#f85149' : v < 4.5 ? '#d29922' : '#2ea043';
-    L.rectangle([[(y - .5) * 0.003, (x - .5) * 0.003], [(y + .5) * 0.003, (x + .5) * 0.003]], {color, weight: 0, fillOpacity: .32, pane: 'rutas', renderer: routeRenderer, interactive: false}).addTo(trafficLayer);
+    if (v >= 4.5 || c[1] < 2) continue; // fluido o sin datos suficientes: no se pinta nada
+    const color = v < 2.2 ? '#f85149' : '#d29922';
+    L.circle([y * 0.003, x * 0.003], {radius: 120, color, weight: 0, fillOpacity: .22, pane: 'rutas', renderer: trafficRenderer, interactive: false}).addTo(trafficLayer);
   }
 }
 $('trafficBtn').addEventListener('click', () => {
   trafficOn = !trafficOn; $('trafficBtn').classList.toggle('on', trafficOn);
-  if (trafficOn) setStatus('ok', '🚦 Trancón: rojo lento · amarillo medio · verde fluido');
+  if (trafficOn) setStatus('ok', '🚦 Trancón: rojo muy lento · amarillo lento');
   drawTraffic();
 });
 
