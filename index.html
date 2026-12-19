@@ -68,8 +68,16 @@ dialog button.sec{background:var(--line)}
 .fring{width:66px;height:66px;border-radius:50%;display:grid;place-items:center;background:rgba(255,213,74,.28);box-shadow:0 0 0 3px #ffd54a,0 0 18px 4px rgba(255,213,74,.8);animation:fpulse 1.4s ease-in-out infinite}
 @keyframes fpulse{0%,100%{box-shadow:0 0 0 3px #ffd54a,0 0 10px 2px rgba(255,213,74,.6)}50%{box-shadow:0 0 0 5px #ffd54a,0 0 26px 10px rgba(255,213,74,.9)}}
 .lbl.flw{background:#ffd54a;color:#111;font-size:13px;padding:3px 8px;border-radius:8px}
-#followBar{border-color:#ffd54a;border-width:2px}
-#followBar button.go{background:#ffd54a;color:#111;font-weight:700}
+.fring.s1{background:rgba(74,220,255,.28);box-shadow:0 0 0 3px #4adcff,0 0 18px 4px rgba(74,220,255,.8);animation-name:fpulse1}
+@keyframes fpulse1{0%,100%{box-shadow:0 0 0 3px #4adcff,0 0 10px 2px rgba(74,220,255,.6)}50%{box-shadow:0 0 0 5px #4adcff,0 0 26px 10px rgba(74,220,255,.9)}}
+.lbl.flw.s1{background:#4adcff}
+#followBars{display:flex;flex-direction:column;gap:6px}
+#followBars:empty{display:none}
+#followBars .bar{border:2px solid #ffd54a}
+#followBars .bar.s1{border-color:#4adcff}
+#followBars button.go{background:#ffd54a;color:#111;font-weight:700}
+#followBars .s1 button.go{background:#4adcff}
+#followBoth{align-self:center;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:9px 16px;font-size:14px;font-weight:700}
 #bars{position:fixed;top:62px;left:10px;right:10px;z-index:1000;display:flex;flex-direction:column;gap:6px}
 .bar{display:none;align-items:center;gap:8px;background:var(--glass);border:1px solid var(--line);border-radius:14px;padding:8px 8px 8px 12px;font-size:14px}
 .bar.on{display:flex}.bar span{flex:1;min-width:0}
@@ -120,7 +128,7 @@ body.big .lbl{font-size:14px}body.big .leaflet-popup-content{font-size:17px}body
   <div class="bar alarm" id="leaveBar"><span id="leaveTxt"></span><button id="leaveOff">✕</button></div>
   <div class="bar" id="tripBar"><span id="tripTxt"></span><button id="tripOff">✕</button></div>
   <div class="bar" id="destBar"><span id="destTxt"></span><button id="destOff">✕</button></div>
-  <div class="bar" id="followBar"><span id="followTxt"></span><button class="go" id="followGo">Ver bus</button><button id="followOff">✕</button></div>
+  <div id="followBars"></div>
 </div>
 <div class="side">
   <button class="btn" id="trafficBtn" title="Mapa del trancón"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="7" r="1.6" fill="#f85149" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="#d29922" stroke="none"/><circle cx="12" cy="17" r="1.6" fill="#2ea043" stroke="none"/></svg></button>
@@ -546,8 +554,12 @@ function tick(){
 async function refresh(){
   try {
     const f = await getFeed();
-    if (followId && followRoute && googleMode && !f.buses.some(x => (x.id || x.plate) === followId)){
-      try { const extra = await routeBuses([followRoute]); const fb = extra.find(x => (x.id || x.plate) === followId); if (fb) f.buses.push(fb); } catch(e){}
+    const lost = googleMode ? follows.filter(w => w.route && !f.buses.some(x => (x.id || x.plate) === w.id)) : [];
+    if (lost.length){
+      try {
+        const extra = await routeBuses([...new Set(lost.map(w => w.route))]);
+        for (const w of lost){ const fb = extra.find(x => (x.id || x.plate) === w.id); if (fb && !f.buses.includes(fb)) f.buses.push(fb); }
+      } catch(e){}
     }
     updateTrack(f.buses);
     occFeedCheck(f.buses);
@@ -619,7 +631,7 @@ function popupHtml(b){
     (b.plate ? '<br><span class="muted">Placa ' + esc(b.plate) + '</span>' : '') +
     (age ? '<br><span class="muted">' + fresh(b)[1] + ' Reportó ' + age + ' · ' + fresh(b)[2] + '</span>' : '') +
     delayHtml(b) + occBox(b) +
-    ((b.id || b.plate) ? '<br><button class="pbtn" data-follow="' + esc(b.id || b.plate) + '">' + (followId === (b.id || b.plate) ? '✋ Dejar de seguir' : '📍 Seguir este bus') + '</button> <button class="pbtn" style="background:#25d366" data-share="' + esc(b.id || b.plate) + '">📲 Compartir</button>' : '');
+    ((b.id || b.plate) ? '<br>' + followBtns(b.id || b.plate) + ' <button class="pbtn" style="background:#25d366" data-share="' + esc(b.id || b.plate) + '">📲 Compartir</button>' : '');
 }
 
 // ---------- Movimiento suave ----------
@@ -666,7 +678,7 @@ function draw(){
   live = [];
   const z = map.getZoom(), bounds = map.getBounds().pad(0.2);
   const list = visibleBuses();
-  if (followId){ const fb = buses.find(x => (x.id || x.plate) === followId); if (fb && !list.includes(fb)) list.push(fb); }
+  for (const w of follows){ const fb = followed(w.id); if (fb && !list.includes(fb)) list.push(fb); }
   const showLbl = z >= 16 || (filter && list.length < 60);
   // los letreros se ponen primero a los buses del centro de la pantalla
   const ctr = map.getCenter();
@@ -682,15 +694,15 @@ function draw(){
     if (b.m && oa && oa.d === b.m.d && Math.abs(projAlong(b) - oa.a) < 3000){ a0 = oa.a; d0 = oa.d; cur = pointAt(oa.d, oa.a); }
     else if (b.m){ a0 = projAlong(b); d0 = b.m.d; }
     const hd = headingOf(b);
-    const isF = followId && id === followId;
+    const fw = id && follows.find(w => w.id === id), isF = !!fw, slot = fw ? fw.slot : 0;
     const kind = isF ? 'F' : z >= 15 ? 'D' : 'C';
     const fc = fresh(b)[0], t = busType(b.route), rot = Math.round((hd || 0) / 8) * 8;
     const cs = kind === 'C' ? {radius: filter ? (z >= 13 ? 8 : 6) : z >= 15 ? 7 : z >= 13 ? 5 : 3, color: (filter || z >= 15) ? fc : '#0d1117', weight: (filter || z >= 15) ? 2.5 : 1, fillColor: r.color, fillOpacity: 1} : null;
-    const key = kind === 'C' ? JSON.stringify(cs) : t + '|' + rot + '|' + fc;
+    const key = kind === 'C' ? JSON.stringify(cs) : t + '|' + rot + '|' + fc + '|' + slot;
     let e = pool.get(pid);
     if (e && e.kind !== kind){ busLayer.removeLayer(e.m); pool.delete(pid); e = null; }
     const icon = () => kind === 'F'
-      ? L.divIcon({className: 'bus', html: '<div class="fring"><div style="transform:rotate(' + rot + 'deg) scale(1.35)">' + busSvg(t, '#ffd54a') + '</div></div>', iconSize: [66, 66], iconAnchor: [33, 33]})
+      ? L.divIcon({className: 'bus', html: '<div class="fring s' + slot + '"><div style="transform:rotate(' + rot + 'deg) scale(1.35)">' + busSvg(t, FCOL[slot]) + '</div></div>', iconSize: [66, 66], iconAnchor: [33, 33]})
       : busIcon(b, rot);
     if (!e){
       const m = kind === 'C' ? L.circleMarker(cur, cs) : L.marker(cur, {icon: icon(), zIndexOffset: kind === 'F' ? 3000 : 0});
@@ -707,10 +719,11 @@ function draw(){
     let tip = null;
     if (isF) tip = '📍 Siguiendo · ' + esc(r.short);
     else if (showLbl && nl < 40){ nl++; tip = esc(r.short); }
-    if (tip !== e.tip){
+    const tipKey = tip == null ? null : tip + (isF ? '|' + slot : '');
+    if (tipKey !== e.tip){
       if (e.tip != null) e.m.unbindTooltip();
-      if (tip != null) e.m.bindTooltip(tip, isF ? {permanent: true, direction: 'top', offset: [0, -34], className: 'lbl flw', interactive: false} : {permanent: true, direction: 'top', offset: [0, z >= 15 ? -16 : -8], className: 'lbl t' + busType(b.route), interactive: false});
-      e.tip = tip;
+      if (tip != null) e.m.bindTooltip(tip, isF ? {permanent: true, direction: 'top', offset: [0, -34], className: 'lbl flw s' + slot, interactive: false} : {permanent: true, direction: 'top', offset: [0, z >= 15 ? -16 : -8], className: 'lbl t' + busType(b.route), interactive: false});
+      e.tip = tipKey;
     }
     if (id){ shown[id] = cur; live.push({id, b, m: e.m, cur, a: a0, d: d0}); }
   }
@@ -800,7 +813,7 @@ let watching = false, follow = true, locStart = 0, bestAcc = 9999, userMoved = f
 map.on('dragstart', () => { userMoved = true; followPaused = true; }); // mover el mapa no deja de seguir el bus: solo deja de centrarlo
 $('me').addEventListener('click', () => {
   // ◎ = ver dónde estoy yo. Si va siguiendo un bus, lo sigue resaltando pero deja de llevarlo al bus (para volver: "Ver bus")
-  if (typeof followId !== 'undefined' && followId) followPaused = true;
+  if (typeof follows !== 'undefined' && follows.length) followPaused = true;
   follow = true; if (userMoved && googleMode){ userMoved = false; setTimeout(refresh, 100); } userMoved = false;
   if (me) centerOn(me, Math.max(map.getZoom(), 16));
   if (watching) return;
@@ -816,7 +829,7 @@ $('me').addEventListener('click', () => {
     const acc = p.coords.accuracy || 999;
     if (first){ locStart = Date.now(); bestAcc = 9999; }
     const better = acc < bestAcc * 0.7 && Date.now() - locStart < 40000 && !userMoved;
-    if (first || follow || better) centerOn(me, Math.max(map.getZoom(), 16));
+    if (first || follow || better){ const fp = followPaused; centerOn(me, Math.max(map.getZoom(), 16)); followPaused = fp; } // el GPS no cuenta como mover el mapa a mano
     if (first && googleMode) refresh();
     if (acc < bestAcc) bestAcc = acc;
     follow = false;
@@ -1354,42 +1367,91 @@ async function checkAlarm(){
   }
 }
 
-// ---------- Seguir un bus ----------
-let followId = null, followRoute = null, followPaused = false;
-try { const f = JSON.parse(localStorage.getItem('busFollow') || 'null'); if (f){ followId = f.id; followRoute = f.route; } } catch(e){}
-function followBus(id){
-  const b = buses.find(x => (x.id || x.plate) === id);
-  if (followId === id){ followId = null; followRoute = null; }
-  else { followId = id; followRoute = b ? b.route : followRoute; }
-  try { localStorage.setItem('busFollow', JSON.stringify(followId ? {id: followId, route: followRoute} : null)); } catch(e){}
+// ---------- Seguir buses (hasta 2 a la vez) ----------
+const MAX_FOLLOW = 2, FCOL = ['#ffd54a', '#4adcff']; // amarillo y azul claro
+let follows = []; // [{id, route, short, slot}] · slot = color
+let followPaused = false, followCam = 'both'; // a quién lleva el mapa: 'both' o el id de un bus
+let fitting = false;
+try {
+  const f = JSON.parse(localStorage.getItem('busFollow') || 'null');
+  // antes se guardaba un solo bus {id, route}; ahora es una lista
+  follows = (Array.isArray(f) ? f : f ? [f] : []).filter(w => w && w.id).slice(0, MAX_FOLLOW).map((w, i) => ({id: w.id, route: w.route, short: w.short || '', slot: w.slot ?? i}));
+} catch(e){}
+function followed(id){ return buses.find(x => (x.id || x.plate) === id); }
+function followPos(id){ const it = live.find(x => x.id === id), b = it ? null : followed(id); return it ? it.cur : b ? predict(b) : null; }
+function followName(w){ const b = followed(w.id); return b ? busLabel(b).short : w.short || (w.route ? routeInfo(w.route).short : 'bus'); }
+function saveFollows(){ try { if (follows.length) localStorage.setItem('busFollow', JSON.stringify(follows)); else localStorage.removeItem('busFollow'); } catch(e){} }
+function followBtns(id){
+  const btn = (txt, swap, col) => '<button class="pbtn"' + (col ? ' style="color:#111;background:' + col + '"' : '') + ' data-follow="' + esc(id) + '"' + (swap ? ' data-swap="' + esc(swap) + '"' : '') + '>' + txt + '</button>';
+  if (follows.some(w => w.id === id)) return btn('✋ Dejar de seguir');
+  if (!follows.length) return btn('📍 Seguir este bus');
+  if (follows.length < MAX_FOLLOW) return btn('📍 Seguir también este bus');
+  return '<span class="muted">Ya sigue 2 buses. Seguir este en vez de:</span><br>' + follows.map(w => { const b = followed(w.id); return btn('🔁 ' + esc(followName(w)) + (b && b.plate ? ' (' + esc(b.plate) + ')' : ''), w.id, FCOL[w.slot]); }).join(' ') + '<br>';
+}
+function followBus(id, swap){
+  const b = followed(id);
+  if (follows.some(w => w.id === id)) follows = follows.filter(w => w.id !== id);
+  else {
+    if (follows.length >= MAX_FOLLOW){ const out = follows.find(w => w.id === swap) || follows[0]; follows = follows.filter(w => w !== out); }
+    const slot = follows.some(w => w.slot === 0) ? 1 : 0;
+    follows.push({id, route: b ? b.route : null, short: b ? busLabel(b).short : '', slot});
+  }
+  saveFollows();
   map.closePopup();
-  followPaused = false;
-  if (followId && b) centerOn(predict(b), Math.max(map.getZoom(), 16));
-  draw(); updateFollow();
+  followPaused = false; followCam = 'both';
+  updateFollow(); showFollowed(); draw();
 }
 function updateFollow(){
-  if (!followId){ $('followBar').className = 'bar'; return; }
-  const b = buses.find(x => (x.id || x.plate) === followId);
-  if (!b){ $('followTxt').textContent = '📍 Buscando el bus que sigue…'; $('followBar').className = 'bar on'; return; }
-  const r = busLabel(b), st = b.stop && stopById[b.stop];
-  let nx = '';
-  if (b.m){ const d = b.m.d, a = projAlong(b); if (!d.pa) stopsBetween(d, 0, 0); const i = d.pa.findIndex(x => x > a + 20); if (i >= 0 && stopById[d.p[i]]) nx = ' · próxima: ' + stopById[d.p[i]][1]; }
-  $('followTxt').textContent = '📍 Siguiendo ' + r.short + (b.plate ? ' (' + b.plate + ')' : '') + (nx || (st ? ' · va por ' + st[1] : ''));
-  $('followBar').className = 'bar on';
+  const two = follows.length > 1;
+  $('followBars').innerHTML = follows.map(w => {
+    const b = followed(w.id);
+    let txt;
+    if (!b) txt = '📍 Buscando el bus ' + followName(w) + '…';
+    else {
+      const st = b.stop && stopById[b.stop];
+      let nx = '';
+      if (b.m){ const d = b.m.d, a = projAlong(b); if (!d.pa) stopsBetween(d, 0, 0); const i = d.pa.findIndex(x => x > a + 20); if (i >= 0 && stopById[d.p[i]]) nx = ' · próxima: ' + stopById[d.p[i]][1]; }
+      txt = '📍 ' + (two ? '' : 'Siguiendo ') + busLabel(b).short + (b.plate ? ' (' + b.plate + ')' : '') + (nx || (st ? ' · va por ' + st[1] : ''));
+    }
+    return '<div class="bar on s' + w.slot + '"><span>' + esc(txt) + '</span><button class="go" data-fgo="' + esc(w.id) + '">Ver bus</button><button data-foff="' + esc(w.id) + '" aria-label="Dejar de seguir">✕</button></div>';
+  }).join('') + (two ? '<button id="followBoth">👀 Ver los 2 buses</button>' : '');
 }
-$('followOff').addEventListener('click', () => { followId = null; followRoute = null; try { localStorage.removeItem('busFollow'); } catch(e){} draw(); updateFollow(); });
-$('followGo').addEventListener('click', () => { const it = live.find(x => x.id === followId), b = buses.find(x => (x.id || x.plate) === followId); const pos = it ? it.cur : b ? predict(b) : null; if (pos){ followPaused = false; centerOn(pos, Math.max(map.getZoom(), 16)); } });
+$('followBars').addEventListener('click', e => {
+  const off = e.target.closest('[data-foff]'), go = e.target.closest('[data-fgo]');
+  if (off){ follows = follows.filter(w => w.id !== off.dataset.foff); if (followCam === off.dataset.foff) followCam = 'both'; saveFollows(); updateFollow(); draw(); return; }
+  if (go){ const pos = followPos(go.dataset.fgo); if (pos){ followCam = go.dataset.fgo; followPaused = false; centerOn(pos, Math.max(map.getZoom(), 16)); } return; }
+  if (e.target.closest('#followBoth')){ followCam = 'both'; followPaused = false; showFollowed(); }
+});
+// Parte del mapa que no tapan las barras de arriba ni el panel de abajo
+function freeBox(){ const sz = map.getSize(); return {l: 45, r: sz.x - 45, t: $('bars').getBoundingClientRect().bottom + 75, b: sz.y - $('sheet').offsetHeight - 45, sz}; }
+// Centra el bus que sigue, o acomoda el mapa para que se vean los dos
+function showFollowed(){
+  const ps = follows.map(w => followPos(w.id)).filter(Boolean);
+  if (!ps.length) return;
+  if (ps.length === 1){ centerOn(ps[0], Math.max(map.getZoom(), 16)); return; }
+  const f = freeBox(); if (f.b - f.t < 80) return;
+  fitting = true;
+  map.fitBounds(L.latLngBounds(ps), {paddingTopLeft: [f.l, f.t], paddingBottomRight: [f.sz.x - f.r, f.sz.y - f.b], maxZoom: 16, animate: false});
+  fitting = false;
+}
+// Si usted cambia el zoom viendo los dos, el mapa se queda donde lo dejó (para volver: "Ver los 2 buses")
+map.on('zoomstart', () => { if (!fitting && follows.length > 1 && followCam === 'both') followPaused = true; });
 setInterval(() => {
-  if (!followId || followPaused || document.hidden) return;
-  const it = live.find(x => x.id === followId);
-  const b = it ? null : buses.find(x => (x.id || x.plate) === followId);
-  const pos = it ? it.cur : b ? predict(b) : null;
+  if (!follows.length || followPaused || document.hidden) return;
+  if (follows.length > 1 && followCam === 'both'){
+    const ps = follows.map(w => followPos(w.id)).filter(Boolean);
+    if (ps.length < 2) return;
+    const f = freeBox();
+    if (ps.some(p => { const q = map.latLngToContainerPoint(p); return q.x < f.l - 25 || q.x > f.r + 25 || q.y < f.t - 25 || q.y > f.b + 25; })) showFollowed();
+    return;
+  }
+  const pos = followPos(follows.length > 1 ? followCam : follows[0].id);
   if (pos && !visibleArea().pad(-0.25).contains(pos)) centerOn(pos);
 }, 1000);
 
 // Botones dentro de ventanitas y listas
 document.addEventListener('click', e => {
-  const f = e.target.closest('[data-follow]'); if (f){ e.preventDefault(); followBus(f.dataset.follow); return; }
+  const f = e.target.closest('[data-follow]'); if (f){ e.preventDefault(); followBus(f.dataset.follow, f.dataset.swap); return; }
   const sh = e.target.closest('[data-share]'); if (sh){ e.preventDefault(); shareBus(sh.dataset.share); return; }
   const oc = e.target.closest('[data-occ]'); if (oc){ e.preventDefault(); e.stopPropagation(); const i = oc.dataset.occ.lastIndexOf('|'); sendOcc(oc.dataset.occ.slice(0, i), +oc.dataset.occ.slice(i + 1)); return; }
   const lv = e.target.closest('[data-leave]'); if (lv){ e.preventDefault(); e.stopPropagation(); const [sid, short, label] = lv.dataset.leave.split('|'); $('stopDlg').close(); setLeave(sid, short, label); return; }
@@ -1472,7 +1534,7 @@ if (qs.get('seguir')){
   if (frid) filter = [frid];
   userMoved = true;
   let tries = 0;
-  const tryFollow = () => { if (buses.some(x => (x.id || x.plate) === fid)){ if (followId !== fid) followBus(fid); else { followPaused = false; draw(); updateFollow(); } } else if (++tries < 15) setTimeout(tryFollow, 2000); };
+  const tryFollow = () => { if (buses.some(x => (x.id || x.plate) === fid)){ if (!follows.some(w => w.id === fid)) followBus(fid); else { followPaused = false; draw(); updateFollow(); } } else if (++tries < 15) setTimeout(tryFollow, 2000); };
   setTimeout(tryFollow, 1500);
 }
 
