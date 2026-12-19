@@ -71,6 +71,12 @@ dialog button.sec{background:var(--line)}
 .fring.s1{background:rgba(74,220,255,.28);box-shadow:0 0 0 3px #4adcff,0 0 18px 4px rgba(74,220,255,.8);animation-name:fpulse1}
 @keyframes fpulse1{0%,100%{box-shadow:0 0 0 3px #4adcff,0 0 10px 2px rgba(74,220,255,.6)}50%{box-shadow:0 0 0 5px #4adcff,0 0 26px 10px rgba(74,220,255,.9)}}
 .lbl.flw.s1{background:#4adcff}
+.hring{border-radius:50%;display:grid;place-items:center;background:rgba(255,79,216,.28);box-shadow:0 0 0 3px #ff4fd8,0 0 14px 4px rgba(255,79,216,.75)}
+.lbl.hlb{background:#ff4fd8;color:#111;font-size:12px}
+.hl .bus:not(.hb){opacity:.5}
+#hlBar{border:2px solid #ff4fd8}
+#hlBar button.go,#hlBtn{background:#ff4fd8;color:#111;font-weight:700}
+#hlBtn{display:block;width:100%;margin:0 0 10px;padding:12px;font-size:15px;border-radius:12px}
 #followBars{display:flex;flex-direction:column;gap:6px}
 #followBars:empty{display:none}
 #followBars .bar{border:2px solid #ffd54a}
@@ -128,6 +134,7 @@ body.big .lbl{font-size:14px}body.big .leaflet-popup-content{font-size:17px}body
   <div class="bar alarm" id="leaveBar"><span id="leaveTxt"></span><button id="leaveOff">✕</button></div>
   <div class="bar" id="tripBar"><span id="tripTxt"></span><button id="tripOff">✕</button></div>
   <div class="bar" id="destBar"><span id="destTxt"></span><button id="destOff">✕</button></div>
+  <div class="bar" id="hlBar"><span id="hlTxt"></span><button class="go" id="hlGo">Ver todos</button><button id="hlOff" aria-label="Quitar resaltado">✕</button></div>
   <div id="followBars"></div>
 </div>
 <div class="side">
@@ -555,17 +562,19 @@ async function refresh(){
   try {
     const f = await getFeed();
     const lost = googleMode ? follows.filter(w => w.route && !f.buses.some(x => (x.id || x.plate) === w.id)) : [];
-    if (lost.length){
+    const hlIds = googleMode && hl && !(filter && hl.ids.every(r => filter.includes(r))) ? hl.ids : []; // la ruta resaltada se pide completa, aunque el mapa esté en otro lado
+    if (lost.length || hlIds.length){
       try {
-        const extra = await routeBuses([...new Set(lost.map(w => w.route))]);
-        for (const w of lost){ const fb = extra.find(x => (x.id || x.plate) === w.id); if (fb && !f.buses.includes(fb)) f.buses.push(fb); }
+        const extra = await routeBuses([...new Set([...lost.map(w => w.route), ...hlIds])]);
+        const have = new Set(f.buses.map(x => x.id || x.plate));
+        for (const x of extra){ const id = x.id || x.plate; if (!have.has(id) && (hlIds.includes(x.route) || lost.some(w => w.id === id))){ have.add(id); f.buses.push(x); } }
       } catch(e){}
     }
     updateTrack(f.buses);
     occFeedCheck(f.buses);
     buses = f.buses; feedTs = f.ts || Date.now() / 1000; lastErr = ''; setTimeout(showNearBuses, 0);
     for (const b of buses) if (pathSync[b.route] && pathSync[b.route].length) matchBus(b, pathSync[b.route]);
-    buildTraffic(); checkLearned(); draw(); tick(); updateFollow(); checkAlarm(); if (openStop) showStop(openStop);
+    buildTraffic(); checkLearned(); draw(); tick(); updateFollow(); updateHl(); checkAlarm(); if (openStop) showStop(openStop);
     matchVisible(); drawTraffic(); checkDest(); checkLeave(); if (filter) renderRoutePanel(); if (favs.length) updateFavs();
   } catch(e){
     lastErr = e.message || String(e);
@@ -679,6 +688,9 @@ function draw(){
   const z = map.getZoom(), bounds = map.getBounds().pad(0.2);
   const list = visibleBuses();
   for (const w of follows){ const fb = followed(w.id); if (fb && !list.includes(fb)) list.push(fb); }
+  const hs = new Set(hlBuses());
+  if (hs.size){ const inl = new Set(list); for (const b of hs) if (!inl.has(b)) list.push(b); }
+  const hsz = z >= 15 ? 60 : z >= 13 ? 46 : 34; // tamaño del resaltado según el zoom
   const showLbl = z >= 16 || (filter && list.length < 60);
   // los letreros se ponen primero a los buses del centro de la pantalla
   const ctr = map.getCenter();
@@ -695,17 +707,19 @@ function draw(){
     else if (b.m){ a0 = projAlong(b); d0 = b.m.d; }
     const hd = headingOf(b);
     const fw = id && follows.find(w => w.id === id), isF = !!fw, slot = fw ? fw.slot : 0;
-    const kind = isF ? 'F' : z >= 15 ? 'D' : 'C';
+    const isH = !isF && hs.has(b), kind = isF ? 'F' : isH ? 'H' : z >= 15 ? 'D' : 'C';
     const fc = fresh(b)[0], t = busType(b.route), rot = Math.round((hd || 0) / 8) * 8;
-    const cs = kind === 'C' ? {radius: filter ? (z >= 13 ? 8 : 6) : z >= 15 ? 7 : z >= 13 ? 5 : 3, color: (filter || z >= 15) ? fc : '#0d1117', weight: (filter || z >= 15) ? 2.5 : 1, fillColor: r.color, fillOpacity: 1} : null;
-    const key = kind === 'C' ? JSON.stringify(cs) : t + '|' + rot + '|' + fc + '|' + slot;
+    const cs = kind === 'C' ? {radius: filter ? (z >= 13 ? 8 : 6) : z >= 15 ? 7 : z >= 13 ? 5 : 3, color: (filter || z >= 15) ? fc : '#0d1117', weight: (filter || z >= 15) ? 2.5 : 1, fillColor: r.color, fillOpacity: hl ? .4 : 1, opacity: hl ? .4 : 1} : null;
+    const key = kind === 'C' ? JSON.stringify(cs) : t + '|' + rot + '|' + fc + '|' + slot + (isH ? '|' + hsz : '');
     let e = pool.get(pid);
     if (e && e.kind !== kind){ busLayer.removeLayer(e.m); pool.delete(pid); e = null; }
     const icon = () => kind === 'F'
-      ? L.divIcon({className: 'bus', html: '<div class="fring s' + slot + '"><div style="transform:rotate(' + rot + 'deg) scale(1.35)">' + busSvg(t, FCOL[slot]) + '</div></div>', iconSize: [66, 66], iconAnchor: [33, 33]})
+      ? L.divIcon({className: 'bus hb', html: '<div class="fring s' + slot + '"><div style="transform:rotate(' + rot + 'deg) scale(1.35)">' + busSvg(t, FCOL[slot]) + '</div></div>', iconSize: [66, 66], iconAnchor: [33, 33]})
+      : kind === 'H'
+      ? L.divIcon({className: 'bus hb', html: '<div class="hring" style="width:' + hsz + 'px;height:' + hsz + 'px"><div style="transform:rotate(' + rot + 'deg) scale(' + (hsz / 52).toFixed(2) + ')">' + busSvg(t, '#ffffff') + '</div></div>', iconSize: [hsz, hsz], iconAnchor: [hsz / 2, hsz / 2]})
       : busIcon(b, rot);
     if (!e){
-      const m = kind === 'C' ? L.circleMarker(cur, cs) : L.marker(cur, {icon: icon(), zIndexOffset: kind === 'F' ? 3000 : 0});
+      const m = kind === 'C' ? L.circleMarker(cur, cs) : L.marker(cur, {icon: icon(), zIndexOffset: kind === 'F' ? 3000 : kind === 'H' ? 2000 : 0});
       e = {m, kind, key, tip: null, b};
       m.bindPopup(() => popupHtml(e.b));
       busLayer.addLayer(m); pool.set(pid, e);
@@ -718,11 +732,12 @@ function draw(){
     // letrerito con el nombre de la ruta (máximo 150 para no llenar la pantalla)
     let tip = null;
     if (isF) tip = '📍 Siguiendo · ' + esc(r.short);
+    else if (isH) tip = esc(r.short);
     else if (showLbl && nl < 40){ nl++; tip = esc(r.short); }
-    const tipKey = tip == null ? null : tip + (isF ? '|' + slot : '');
+    const tipKey = tip == null ? null : tip + (isF ? '|' + slot : isH ? '|h' + hsz : '');
     if (tipKey !== e.tip){
       if (e.tip != null) e.m.unbindTooltip();
-      if (tip != null) e.m.bindTooltip(tip, isF ? {permanent: true, direction: 'top', offset: [0, -34], className: 'lbl flw s' + slot, interactive: false} : {permanent: true, direction: 'top', offset: [0, z >= 15 ? -16 : -8], className: 'lbl t' + busType(b.route), interactive: false});
+      if (tip != null) e.m.bindTooltip(tip, isF ? {permanent: true, direction: 'top', offset: [0, -34], className: 'lbl flw s' + slot, interactive: false} : isH ? {permanent: true, direction: 'top', offset: [0, -hsz / 2 - 1], className: 'lbl hlb', interactive: false} : {permanent: true, direction: 'top', offset: [0, z >= 15 ? -16 : -8], className: 'lbl t' + busType(b.route), interactive: false});
       e.tip = tipKey;
     }
     if (id){ shown[id] = cur; live.push({id, b, m: e.m, cur, a: a0, d: d0}); }
@@ -934,12 +949,12 @@ let routeKey = '';
 const LINE_COLORS = ['#8b5cf6', '#14b8a6', '#f97316', '#ec4899'];
 let routeDirs = [];
 async function drawRoute(){
-  const key = filter ? filter.join() : '';
+  const want = filter || (hl && hl.ids), key = want ? want.join() : '';
   if (key === routeKey) return;
   routeKey = key; routeLayer.clearLayers(); routeDirs = [];
-  if (!filter) { renderRoutePanel(); return; }
+  if (!want) { renderRoutePanel(); return; }
   const all = [];
-  for (const rid of filter){
+  for (const rid of want){
     const ds = await loadPath(rid);
     if (routeKey !== key) return;
     for (const d of ds) all.push({rid, d});
@@ -960,7 +975,7 @@ async function drawRoute(){
     for (const sid of d.p){ const st = stopById[sid]; if (st) L.circleMarker([st[2], st[3]], {radius: 4, color, weight: 2, fillColor: '#ffffff', fillOpacity: 1, pane: 'rutas', renderer: routeRenderer}).bindPopup('<b>' + esc(st[1]) + '</b><br><button class="pbtn" data-stop="' + esc(sid) + '">⏱ Ver qué buses vienen</button>').addTo(routeLayer); }
   });
   const lines = routeLayer.getLayers().filter(l => l instanceof L.Polyline);
-  if (lines.length){
+  if (lines.length && filter){
     let bb = lines[0].getBounds(); for (const l of lines) bb = bb.extend(l.getBounds());
     map.fitBounds(bb, {paddingTopLeft: [20, 70], paddingBottomRight: [20, $('sheet').offsetHeight + 20], maxZoom: 16});
   }
@@ -1046,12 +1061,13 @@ function renderRoutePanel(){
     }
     info.push('<div class="hw">' + txt + '</div>');
   }
-  $('routePanel').innerHTML = '<h3>' + esc(name) + ' · ' + list.length + ' buses en vía</h3>' + ghostNote(filter, name) + info.join('') +
+  $('routePanel').innerHTML = '<h3>' + esc(name) + ' · ' + list.length + ' buses en vía</h3><button class="pbtn" id="hlBtn">' + (hl && hl.name === name ? '✋ Dejar de seguir la ruta ' + esc(name) : '✨ Seguir toda la ruta ' + esc(name)) + '</button>' + ghostNote(filter, name) + info.join('') +
     '<div class="list">' + (rows.map(x => '<div class="row" data-bus="' + esc(x.b.id || x.b.plate) + '" style="' + (x.col ? 'border-left:5px solid ' + x.col : '') + '"><b>' + busMini(x.b.route) + fresh(x.b)[1] + occBadge(x.b) + ' <span class="tag" style="background:' + esc(x.r.color) + ';padding:2px 8px">' + esc(x.r.short) + '</span> ' + esc(x.r.long || '') +
       '<br><span class="muted">' + esc(x.where) + (x.b.plate ? ' · ' + esc(x.b.plate) : '') + '</span>' + (bunchIds.has(x.b.id || x.b.plate) ? ' <span class="pg">🚌🚌 pegado</span>' : '') + delayHtml(x.b).replace('<br>', ' ') + '</b>' +
       '<small>' + (x.toMe != null ? 'a su paradero<br><span class="' + etaCls(x.toMe) + '">' + etaTxt(x.toMe) + '</span>' : '') + '</small></div>').join('') || '<div class="muted">No hay buses de esta ruta en vía ahora mismo.</div>') + '</div>';
 }
 $('routePanel').addEventListener('click', e => {
+  if (e.target.closest('#hlBtn')){ const name = filterName || routeInfo(filter[0]).short; if (hl && hl.name === name) clearHl(); else setHl(name, filter); return; }
   const r = e.target.closest('[data-bus]'); if (!r) return;
   const b = buses.find(x => (x.id || x.plate) === r.dataset.bus); if (!b) return;
   setSheet(false); centerOn(predict(b), Math.max(map.getZoom(), 16));
@@ -1366,6 +1382,41 @@ async function checkAlarm(){
     }
   }
 }
+
+// ---------- ✨ Seguir toda una ruta: resalta todos sus buses por encima de los demás ----------
+let hl = null; // {name, ids}
+try { const h = JSON.parse(localStorage.getItem('busRuta') || 'null'); if (h && h.name && Array.isArray(h.ids) && h.ids.length) hl = {name: h.name, ids: h.ids}; } catch(e){}
+function hlBuses(){ return hl ? buses.filter(b => alive(b) && hl.ids.includes(b.route) && (routeInfo(b.route).short === hl.name || !b.m || busLabel(b).short === hl.name)) : []; }
+function updateHl(){
+  document.body.classList.toggle('hl', !!hl);
+  $('hlBar').className = hl ? 'bar on' : 'bar';
+  if (!hl) return;
+  const n = hlBuses().length;
+  $('hlTxt').textContent = '✨ Ruta ' + hl.name + ' · ' + (n ? n + (n === 1 ? ' bus' : ' buses') + ' en vía' : 'sin buses en vía ahora');
+}
+function setHl(name, ids){
+  // todos los recorridos que llevan ese nombre (ida, vuelta y rutas dobles)
+  const all = new Set(ids);
+  for (const id of Object.keys(routes)){ const r = routes[id]; if (r[0] === name || (routeParts({long: r[1]}) || []).some(p => p.code === name)) all.add(id); }
+  hl = {name, ids: [...all]};
+  try { localStorage.setItem('busRuta', JSON.stringify(hl)); } catch(e){}
+  // se quita el filtro para que se vean también los demás buses, por debajo
+  filter = null; filterName = null; $('q').value = ''; $('placeRes').innerHTML = ''; search(); showAlertBtn();
+  userMoved = true; followPaused = true;
+  setSheet(false); updateHl(); draw(); renderRoutePanel();
+  Promise.all(hl.ids.map(loadPath)).then(() => refresh()).then(() => setTimeout(showHl, 50));
+}
+function clearHl(){ hl = null; try { localStorage.removeItem('busRuta'); } catch(e){} updateHl(); draw(); renderRoutePanel(); }
+function showHl(){
+  const ps = hlBuses().map(predict), f = freeBox();
+  if (!ps.length || f.b - f.t < 80) return;
+  userMoved = true; followPaused = true;
+  map.fitBounds(L.latLngBounds(ps), {paddingTopLeft: [f.l, f.t], paddingBottomRight: [f.sz.x - f.r, f.sz.y - f.b], maxZoom: 15, animate: false});
+}
+$('hlGo').addEventListener('click', showHl);
+$('hlOff').addEventListener('click', clearHl);
+if (hl) hl.ids.forEach(loadPath);
+updateHl();
 
 // ---------- Seguir buses (hasta 2 a la vez) ----------
 const MAX_FOLLOW = 2, FCOL = ['#ffd54a', '#4adcff']; // amarillo y azul claro
