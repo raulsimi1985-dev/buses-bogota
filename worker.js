@@ -101,6 +101,7 @@ async function checkAlarms(env){
         let eta = null, who = '';
         for (const b of f.out){
           const L = a.lines[b.route]; if (!L) continue;
+          if (a.bus && (b.id || b.plate) !== a.bus) continue; // aviso de un bus específico
           if (b.ts && now / 1000 - b.ts > 300) continue;
           const c = a.cums[b.route], p = along(L, c, [b.lat, b.lon]);
           if (p.off > 150) continue;
@@ -171,7 +172,7 @@ export default {
         const box = q.get('box') ? q.get('box').split(',').map(Number) : null, rs = q.get('routes') ? q.get('routes').split(',') : null;
         const b = f.out.filter(x => (!rs || rs.includes(x.route)) && (!box || (x.lat >= box[0] && x.lon >= box[1] && x.lat <= box[2] && x.lon <= box[3])))
           .map(x => [x.route || '', Math.round(x.lat * 1e5) / 1e5, Math.round(x.lon * 1e5) / 1e5, x.plate || '', x.stop || '', x.ts || 0, x.id || '', x.trip || '', x.vid || '', x.occ ?? null, x.pct ?? null]);
-        return out({ts:f.ts, total:f.out.length, b});
+        return out({v:2, ts:f.ts, total:f.out.length, b});
       }
       const u = q.get('u');
       if (u) {
