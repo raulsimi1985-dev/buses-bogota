@@ -254,14 +254,37 @@ const meLayer = L.layerGroup().addTo(map);
 
 // ---------- Datos fijos ----------
 let routes = {}, stops = [], stopById = {};
-const routesReady = fetch('data/routes.json').then(r => r.ok ? r.json() : {}).catch(() => ({})).then(r => { routes = r; });
-const dataReady = Promise.all([
-  routesReady,
-  fetch('data/stops.json').then(r => r.ok ? r.json() : []).catch(() => [])
-]).then(([, s]) => {
-  stops = s;
-  for (const x of stops) stopById[x[0]] = x;
-});
+// Los datos fijos se guardan en el celular: abren al instante y sirven con mala señal.
+// Si no están guardados y la descarga falla, se reintenta hasta que carguen.
+const pause = ms => new Promise(r => setTimeout(r, ms));
+const DATA_AGE = 6 * 3600e3; // cada 6 horas se buscan datos nuevos
+async function savedData(url){
+  try { const r = await (await caches.open('buses-datos')).match(url); if (r) return {t: +r.headers.get('x-t') || 0, j: await r.json()}; } catch(e){}
+  return null;
+}
+async function netData(url){
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 30000);
+  try {
+    const r = await fetch(url, {signal: ctl.signal});
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const txt = await r.text(), j = JSON.parse(txt);
+    caches.open('buses-datos').then(c => c.put(url, new Response(txt, {headers: {'Content-Type': 'application/json', 'x-t': String(Date.now())}}))).catch(() => {});
+    return j;
+  } finally { clearTimeout(t); }
+}
+async function loadData(url, use){
+  const c = await savedData(url);
+  if (c){ use(c.j); if (Date.now() - c.t > DATA_AGE) netData(url).then(j => { if (j) use(j); }).catch(() => {}); return; }
+  for (let k = 0; ; k++){
+    try { const j = await netData(url); if (j) use(j); return; }
+    catch(e){ await pause(Math.min(15000, 1500 * (k + 1))); }
+  }
+}
+let routesOk = false;
+const routesReady = loadData('data/routes.json', j => { const was = routesOk; routes = j; routesOk = Object.keys(j).length > 0; if (!was && buses.length) setTimeout(() => { draw(); tick(); updateHl(); search(); if (filter) renderRoutePanel(); }, 0); });
+const stopsReady = loadData('data/stops.json', j => { stops = j; const m = {}; for (const x of stops) m[x[0]] = x; stopById = m; });
+const dataReady = Promise.all([routesReady, stopsReady]);
 
 // Rutas dobles (ej. CB118 = "B118 San Cristóbal Norte || C118 Suba Berlín"):
 // según el sentido en que va el bus, mostramos el código real (B118 o C118) y su destino.
@@ -298,7 +321,7 @@ function busLabel(b){
 
 function routeInfo(id){
   const r = routes[id];
-  if (!r) return {short: id || '?', long: '', color: '#58a6ff'};
+  if (!r) return {short: routesOk ? id || '?' : 'Bus', long: '', color: '#58a6ff'};
   // colores oficiales, pero en tonos agradables (los datos traen rojo/azul/verde puros)
   const raw = (r[2] || '').replace('#', '').toLowerCase();
   const nice = {ff0000: '#d7261e', '0000ff': '#1f6feb', '00ff00': '#2e9e48', e30613: '#e30613'};
@@ -567,14 +590,15 @@ function tick(){
   const age = Date.now() / 1000 - feedTs;
   const n = visibleBuses().length;
   const what = filter ? n + ' buses de ' + routeInfo(filter[0]).short : n.toLocaleString('es-CO') + (googleMode ? (nearMode ? ' buses cerca de usted' : ' buses en esta zona') : ' buses');
-  if (age > 300) setStatus('warn', 'TransMilenio no actualiza · ' + ago(age));
+  if (!routesOk) setStatus('warn', 'Señal lenta · cargando las rutas…');
+  else if (age > 300) setStatus('warn', 'TransMilenio no actualiza · ' + ago(age));
   else setStatus('ok', 'En vivo ' + ago(age) + ' · ' + what);
 }
 
 async function refresh(){
   try {
     const f = await getFeed();
-    await routesReady; // sin los nombres, saldría el número interno (12503) en vez de la ruta
+    if (!routesOk) await Promise.race([routesReady, pause(5000)]); // se espera un momento por los nombres; si la señal está mala, se muestran los buses y los nombres llegan después
     const lost = googleMode ? follows.filter(w => w.route && !f.buses.some(x => (x.id || x.plate) === w.id)) : [];
     const hlIds = googleMode ? [...new Set(hls.flatMap(h => h.ids))].filter(r => !filter || !filter.includes(r)) : []; // las rutas resaltadas se piden completas, aunque el mapa esté en otro lado
     if (lost.length || hlIds.length){
@@ -934,10 +958,16 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--sheet', $
 
 // ---------- Recorridos y paraderos por ruta ----------
 let stopRoutes = {};
-fetch('data/stop_routes.json').then(r => r.ok ? r.json() : {}).then(j => { stopRoutes = j; }).catch(() => {});
+loadData('data/stop_routes.json', j => { stopRoutes = j; });
 const pathCache = {}, pathSync = {};
 function loadPath(rid){
-  if (!(rid in pathCache)) pathCache[rid] = fetch('data/r/' + String(rid).replace(/[^\w-]/g, '') + '.json').then(r => r.ok ? r.json() : []).then(ds => (pathSync[rid] = ds.map(prepPath))).catch(() => []);
+  if (!(rid in pathCache)) pathCache[rid] = (async () => {
+    const url = 'data/r/' + String(rid).replace(/[^\w-]/g, '') + '.json', c = await savedData(url);
+    let ds = c && Date.now() - c.t < DATA_AGE ? c.j : null;
+    if (!ds) try { ds = await netData(url) || []; } catch(e){ ds = c ? c.j : null; }
+    if (!ds){ delete pathCache[rid]; return []; } // falló la señal: se vuelve a pedir después
+    return (pathSync[rid] = ds.map(prepPath));
+  })();
   return pathCache[rid];
 }
 function prepPath(d){ let a = 90, b = 180, c2 = -90, e = -180; for (const p of d.s){ if (p[0] < a) a = p[0]; if (p[1] < b) b = p[1]; if (p[0] > c2) c2 = p[0]; if (p[1] > e) e = p[1]; } d.bb = [a - 0.001, b - 0.001, c2 + 0.001, e + 0.001]; const c = [0]; for (let i = 1; i < d.s.length; i++) c.push(c[i - 1] + dist(d.s[i - 1][0], d.s[i - 1][1], d.s[i][0], d.s[i][1])); d.c = c; return d; }
@@ -1415,7 +1445,7 @@ try {
   hls = (Array.isArray(h) ? h : h ? [h] : []).filter(x => x && x.name && Array.isArray(x.ids) && x.ids.length).slice(0, MAX_HL).map((x, i) => ({name: x.name, ids: x.ids, slot: x.slot ?? i}));
 } catch(e){}
 function saveHl(){ try { if (hls.length) localStorage.setItem('busRuta', JSON.stringify(hls)); else localStorage.removeItem('busRuta'); } catch(e){} }
-function hlBuses(h){ return buses.filter(b => alive(b) && h.ids.includes(b.route) && (routeInfo(b.route).short === h.name || !b.m || busLabel(b).short === h.name)); }
+function hlBuses(h){ return buses.filter(b => alive(b) && h.ids.includes(b.route) && (!routesOk || routeInfo(b.route).short === h.name || !b.m || busLabel(b).short === h.name)); }
 function updateHl(){ document.body.classList.toggle('hl', !!hls.length); renderBars(); renderFavs(); }
 function hlBtns(name){
   const n = esc(name), fav = '<button class="hbtn" id="favRBtn">' + (favR.some(f => f.name === name) ? '⭐ Quitar ' + n + ' de favoritas' : '⭐ Guardar ' + n + ' en favoritas') + '</button>';
