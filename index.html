@@ -237,14 +237,18 @@ const tiles = {
   day: [L.tileLayer(ESRI + 'World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', tileOpt), L.tileLayer(ESRI + 'World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {...tileOpt, attribution: ''})],
   night: [L.tileLayer(ESRI + 'World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', tileOpt), L.tileLayer(ESRI + 'World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {...tileOpt, attribution: ''})]
 };
-// Cuando se acerca mucho (calles), el mapa detallado de OpenStreetMap muestra mejor las calles pequeñas
-const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, minZoom: 17, className: 'osm-tiles', keepBuffer: 2, updateWhenZooming: false, attribution: '© OpenStreetMap'});
+// Mapa detallado con colores (OpenStreetMap) a cualquier distancia. El gris queda solo de respaldo si ese no carga.
+const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, className: 'osm-tiles', keepBuffer: 3, updateWhenZooming: false, attribution: '© OpenStreetMap · Datos: TRANSMILENIO S.A.'}).addTo(map);
+let tileBad = 0, grayOn = false;
+osm.on('tileload', () => { tileBad = 0; });
+osm.on('tileerror', () => { if (++tileBad >= 8 && !grayOn){ grayOn = true; tileMode = ''; setTiles(); } });
 let tileMode = '';
 function setTiles(){
   const mode = document.body.classList.contains('day') ? 'day' : 'night';
   if (mode === tileMode) return;
   for (const k in tiles) tiles[k].forEach(t => map.removeLayer(t));
-  tiles[mode].forEach(t => t.addTo(map)); osm.addTo(map); tileMode = mode;
+  if (grayOn) tiles[mode].forEach(t => { t.addTo(map); t.bringToBack(); });
+  tileMode = mode;
 }
 setTiles(); setInterval(setTiles, 60000);
 const busLayer = L.layerGroup().addTo(map);
@@ -750,7 +754,7 @@ function draw(){
     const fw = id && follows.find(w => w.id === id), isF = !!fw, slot = fw ? fw.slot : 0;
     const isH = !isF && hs.has(b), hsl = isH ? hs.get(b) : 0, kind = isF ? 'F' : isH ? 'H' : drawn ? 'D' : 'C';
     const fc = fresh(b)[0], t = busType(b.route), rot = Math.round((hd || 0) / 8) * 8;
-    const cs = kind === 'C' ? {radius: filter ? (z >= 13 ? 7 : 5) : z >= 14 ? 4.5 : z >= 13 ? 3.5 : z >= 12 ? 2.5 : 2, color: filter ? fc : '#ffffff', weight: filter ? 2 : z >= 13 ? 1 : 0, stroke: !!filter || z >= 13, fillColor: r.color, fillOpacity: hls.length ? .35 : filter ? 1 : z >= 14 ? .85 : z >= 13 ? .7 : .55, opacity: hls.length ? .35 : filter ? 1 : .7} : null;
+    const cs = kind === 'C' ? {radius: filter ? (z >= 13 ? 7 : 5) : z >= 14 ? 5 : z >= 13 ? 4 : z >= 12 ? 3 : 2.5, color: filter ? fc : '#ffffff', weight: filter ? 2 : z >= 13 ? 1 : 0, stroke: !!filter || z >= 13, fillColor: r.color, fillOpacity: hls.length ? .35 : filter ? 1 : z >= 13 ? .95 : .8, opacity: hls.length ? .35 : 1} : null;
     const key = kind === 'C' ? JSON.stringify(cs) : t + '|' + rot + '|' + fc + '|' + slot + (isH ? '|' + hsz + '|' + hsl : z === 14 ? '|s' : '');
     let e = pool.get(pid);
     if (e && e.kind !== kind){ busLayer.removeLayer(e.m); pool.delete(pid); e = null; }

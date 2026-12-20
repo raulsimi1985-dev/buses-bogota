@@ -1,5 +1,5 @@
 // Permite instalar la app. Siempre busca la versión nueva primero (así los cambios llegan solos).
-const C = 'buses-v33';
+const C = 'buses-v34';
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(['./', './index.html', './manifest.json', './icon-192.png']))); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== C && x !== 'buses-datos').map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
