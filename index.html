@@ -942,6 +942,22 @@ $('me').addEventListener('click', () => {
 
 // ---------- Búsqueda ----------
 const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, '');
+// ¿Solo se acuerda del número? "138" muestra B138, C138... con su destino, para escoger
+const TYPE_NAME = {T: 'TransMilenio', A: 'Alimentador', D: 'Dual', Z: 'SITP', C: 'TransMiCable'};
+function byNumber(q){
+  if (!/^\d+$/.test(q)) return [];
+  const m = new Map();
+  for (const id of Object.keys(routes)){
+    const r = routes[id], parts = routeParts({long: r[1]});
+    for (const x of parts ? parts.map(p => ({code: p.code, dest: p.dest})) : [{code: r[0], dest: r[1]}]){
+      if (norm(x.code).replace(/^[a-z]+/, '') !== q) continue;
+      const dest = String(x.dest || '').replace(/ciclov[ií]a/gi, '').replace(/\s+/g, ' ').trim(), k = x.code + '|' + dest;
+      if (!m.has(k)) m.set(k, {code: x.code, dest, ids: []});
+      if (!m.get(k).ids.includes(id)) m.get(k).ids.push(id);
+    }
+  }
+  return [...m.values()].sort((a, b) => a.code.localeCompare(b.code) || a.dest.localeCompare(b.dest));
+}
 function search(){
   const q = norm($('q').value.trim());
   if (!q){ $('results').innerHTML = ''; return; }
@@ -951,10 +967,15 @@ function search(){
     const parts = routeParts({long: r[1]}); if (parts) for (const p of parts) names.push(p.code); // ej. B118 y C118 dentro de CB118
     for (const n of names) if (norm(n).startsWith(q)){ (groups[n] ||= []).includes(id) || groups[n].push(id); }
   }
-  const names = Object.keys(groups).sort((a, b) => a.length - b.length || a.localeCompare(b)).slice(0, 12);
+  const nums = byNumber(q), shown = new Set(nums.map(x => x.code));
+  const names = Object.keys(groups).filter(n => !shown.has(n)).sort((a, b) => a.length - b.length || a.localeCompare(b)).slice(0, 12);
   let html = '';
+  if (nums.length) html += '<h3>' + (nums.length > 1 ? '¿Cuál ' + esc(q) + ' es? Escoja por la letra o el destino' : 'Ruta con el número ' + esc(q)) + '</h3><div class="list">' + nums.map(x => {
+    const r = routeInfo(x.ids[0]), on = filter && filter.join() === x.ids.join() && filterName === x.code;
+    return '<div class="row num"' + (on ? ' style="outline:2px solid var(--acc)"' : '') + ' data-r="' + esc(x.ids.join(',')) + '" data-n="' + esc(x.code) + '"><span class="tag" style="background:' + esc(r.color) + '">' + esc(x.code) + '</span><b style="flex:1">' + esc(x.dest || r.long) + '</b><small>' + (TYPE_NAME[busType(x.ids[0])] || '') + ' ›</small></div>';
+  }).join('') + '</div>';
   if (names.length){
-    html += '<h3>Rutas (toque una para ver solo esos buses)</h3><div class="tags">' + names.map(name => {
+    html += '<h3>' + (nums.length ? 'También empiezan por ' + esc(q) : 'Rutas (toque una para ver solo esos buses)') + '</h3><div class="tags">' + names.map(name => {
       const ids = groups[name], r = routeInfo(ids[0]), n = googleMode ? -1 : buses.filter(b => ids.includes(b.route)).length;
       const on = filter && filter.join() === ids.join() && (filterName || routeInfo(ids[0]).short) === name;
       return '<button class="tag' + (on ? ' on' : '') + '" style="background:' + esc(r.color) + '" data-r="' + esc(ids.join(',')) + '" data-n="' + esc(name) + '" title="' + esc(r.long) + '">' + esc(name) + (n >= 0 ? ' · ' + n + ' en vía' : '') + '</button>';
@@ -971,7 +992,7 @@ function search(){
 $('q').addEventListener('input', () => { search(); searchPlaces($('q').value); if (!$('q').value.trim()) renderRecents(); });
 $('q').addEventListener('focus', () => setSheet(true));
 $('results').addEventListener('click', e => {
-  const t = e.target.closest('.tag');
+  const t = e.target.closest('[data-r]');
   if (t){
     const ids = t.dataset.r.split(',');
     const same = filter && filter.join() === ids.join() && filterName === (t.dataset.n || null);
