@@ -118,6 +118,8 @@ body:not(.day) .eta{color:#7ee787}body:not(.day) .eta.mid{color:#e3b341}
 #favs{display:flex;gap:6px;overflow-x:auto;margin-bottom:8px}#favs:empty{display:none}
 .fav{flex:none;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px 10px;font-size:13px;cursor:pointer;max-width:70vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
 .fav b{font-size:14px}
+.btn.spin svg{animation:gira .8s linear infinite}@keyframes gira{to{transform:rotate(360deg)}}
+.age{white-space:nowrap;font-weight:700}
 .btn.on{background:var(--acc);color:#fff;border-color:var(--acc)}
 #tripDlg{max-height:85vh;overflow:auto}
 .trip{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:8px;cursor:pointer;display:flex;flex-direction:column;gap:4px}
@@ -149,6 +151,7 @@ body.big .lbl{font-size:14px}body.big .leaflet-popup-content{font-size:17px}body
   <div id="followBars"></div>
 </div>
 <div class="side">
+  <button class="btn" id="reload" title="Actualizar ya" aria-label="Actualizar ya la ubicación de los buses"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.4-5.7L20 8.5"/><path d="M20 3.5v5h-5"/></svg></button>
   <button class="btn" id="trafficBtn" title="Mapa del trancón"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="7" r="1.6" fill="#f85149" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="#d29922" stroke="none"/><circle cx="12" cy="17" r="1.6" fill="#2ea043" stroke="none"/></svg></button>
   <button class="btn" id="me" title="Mi ubicación"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
 </div>
@@ -223,7 +226,7 @@ function applyTheme(){
 applyTheme(); setInterval(applyTheme, 60000);
 
 const FEED = 'https://gtfs.transmilenio.gov.co/positions.pb';
-const POLL = 15000;
+const POLL = 15000, POLL_FAST = 5000; // rápido: cuando usted sigue un bus o mira una ruta
 const GOOGLE = 'https://radar.raul-dd4.workers.dev/?tm=1'; // servidor propio: manda solo los buses pedidos (ahorra datos)
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -420,11 +423,11 @@ let googleMode = false, nearMode = false;
 const NEAR = 0.02; // unos 2 km alrededor de usted
 // Buses de unas rutas (para los tiempos de llegada cuando solo bajamos los cercanos)
 const routeBusCache = {};
-async function routeBuses(rids){
+async function routeBuses(rids, ttl = 14000){
   if (!googleMode || !rids.length) return buses;
   const key = rids.slice().sort().join(',');
   const c = routeBusCache[key];
-  if (c && Date.now() - c.t < 14000) return c.list;
+  if (c && Date.now() - c.t < ttl) return c.list;
   try {
     const r = await fetch(googleUrl() + '&routes=' + enc(key) + '&t=' + Date.now(), {cache: 'no-store'});
     const d = await r.json();
@@ -591,8 +594,9 @@ function fresh(b){ const a = b.ts ? Date.now() / 1000 - b.ts : 0; return a < 75 
 function setStatus(kind, text){ $('dot').className = 'dot ' + kind; $('status').textContent = text; }
 function ago(sec){ if (sec < 60) return 'hace ' + Math.max(0, Math.round(sec)) + ' s'; if (sec < 3600) return 'hace ' + Math.round(sec / 60) + ' min'; return 'hace ' + Math.round(sec / 3600) + ' h'; }
 
+const ago2 = sec => sec >= 60 && sec < 600 ? 'hace ' + Math.floor(sec / 60) + ' min ' + Math.floor(sec % 60) + ' s' : ago(sec); // con segundos, para el bus que sigue
 function tick(){
-  if (!feedTs){ return; }
+  if (!feedTs || Date.now() < flashT){ return; }
   const age = Date.now() / 1000 - feedTs;
   const n = visibleBuses().length;
   const what = n.toLocaleString('es-CO') + (n === 1 ? ' bus' : ' buses') + (filter ? ' de ' + (filterName || routeInfo(filter[0]).short) : '');
@@ -601,13 +605,43 @@ function tick(){
   else setStatus('ok', (age > 90 ? 'Datos de ' + ago(age) : 'En vivo') + ' · ' + what);
 }
 
+let flashT = 0; // mientras se muestra un mensaje del botón Actualizar, el letrero de arriba no lo borra
+function flash(kind, txt){ flashT = Date.now() + 5000; setStatus(kind, txt); setTimeout(tick, 5100); }
+let pollT = 0, pollBusy = 0, slowT = 0, extraP = null;
+// Siguiendo un bus o una ruta se pregunta cada 5 s; si no, cada 15 s (así no se gastan datos de más)
+const pollEvery = () => !document.hidden && googleMode && googleUrl() === GOOGLE && (follows.length || hls.length || filter) ? POLL_FAST : POLL;
+async function poll(){
+  const now = Date.now();
+  if (now - pollT < pollEvery() - 300 || (pollBusy && now - pollBusy < 20000)) return; // no se amontonan consultas si la señal está lenta
+  pollBusy = now;
+  try { await refresh(); await extraP; } finally { if (pollBusy === now) pollBusy = 0; }
+}
+// Botón 🔄: trae ya lo último que tenga TransMilenio y dice qué tan reciente es
+async function reloadNow(){
+  const btn = $('reload'); if (btn.classList.contains('spin')) return;
+  btn.classList.add('spin'); setStatus('', 'Actualizando…'); flashT = Date.now() + 30000;
+  const was = feedTs;
+  for (const k in routeBusCache) delete routeBusCache[k];
+  slowT = 0;
+  try {
+    const ok = await refresh(); await extraP;
+    if (ok === false) flash('bad', 'No se pudo actualizar. Revise la señal e intente otra vez');
+    else {
+      const w = follows.find(x => x.id === followCam) || follows[0], b = w && followed(w.id);
+      const own = b && b.ts ? ' · su ' + followName(w) + ' reportó ' + ago2(Date.now() / 1000 - b.ts) : '';
+      flash('ok', (feedTs > was ? 'Actualizado' : 'Ya tiene lo último') + (own || ' · datos de TransMilenio de ' + ago(Date.now() / 1000 - feedTs)));
+    }
+  } finally { btn.classList.remove('spin'); }
+}
+$('reload').addEventListener('click', reloadNow);
 let refreshN = 0, appliedN = 0, gotBox = null; // gotBox: qué pedazo del mapa ya está bajado
 async function refresh(){
-  const n = ++refreshN;
+  const n = ++refreshN; pollT = Date.now(); extraP = null;
   try {
     const f = await getFeed();
     if (!routesOk) await Promise.race([routesReady, pause(5000)]); // se espera un momento por los nombres; si la señal está mala, se muestran los buses y los nombres llegan después
     if (n < appliedN) return; // ya llegó una respuesta más nueva: esta no la pisa
+    const slow = Date.now() - slowT >= POLL - 1000; if (slow) slowT = Date.now(); // lo pesado (paradero abierto, favoritos, ruta) sigue cada 15 s
     appliedN = n; gotBox = f.box ? {b: f.box, t: Date.now()} : null;
     const have = new Set(f.buses.map(x => x.id || x.plate));
     const lost = googleMode ? follows.filter(w => !have.has(w.id)) : [];
@@ -616,22 +650,25 @@ async function refresh(){
     if (lost.length || hlIds.length) for (const x of buses){ const id = x.id || x.plate; if (!have.has(id) && alive(x) && (hlIds.includes(x.route) || lost.some(w => w.id === id))){ have.add(id); f.buses.push(x); } }
     updateTrack(f.buses);
     occFeedCheck(f.buses);
+    const isNew = !f.ts || f.ts !== feedTs;
     buses = f.buses; feedTs = f.ts || Date.now() / 1000; lastErr = ''; setTimeout(showNearBuses, 0);
     for (const b of buses) if (pathSync[b.route] && pathSync[b.route].length) matchBus(b, pathSync[b.route]);
     noteFollows();
-    buildTraffic(); checkLearned(); draw(); tick(); checkFollowAl(); updateHl(); checkAlarm(); if (openStop) showStop(openStop);
-    matchVisible(); drawTraffic(); checkDest(); checkLeave(); if (filter) renderRoutePanel(); if (favs.length) updateFavs();
-    if (lost.length || hlIds.length) fetchExtra(n, lost, hlIds);
+    buildTraffic(); checkLearned(); draw(); tick(); checkFollowAl(); updateHl(); checkAlarm(); if (openStop && slow) showStop(openStop);
+    matchVisible(); drawTraffic(); checkDest(); checkLeave(); if (filter && (slow || isNew)) renderRoutePanel(); if (favs.length && slow) updateFavs();
+    if (lost.length || hlIds.length) extraP = fetchExtra(n, lost, hlIds);
+    return true;
   } catch(e){
     lastErr = e.message || String(e);
     if (!buses.length) setStatus('bad', 'Sin conexión · toque ⚙');
+    return false;
   }
 }
 // Segunda consulta, sin frenar el mapa: los buses que usted sigue y las rutas resaltadas que quedan fuera de la pantalla
 async function fetchExtra(n, lost, hlIds){
   try {
     const rids = [...new Set([...lost.map(w => w.route).filter(Boolean), ...hlIds])];
-    let extra = rids.length ? (await routeBuses(rids)).slice() : [];
+    let extra = rids.length ? (await routeBuses(rids, 4000)).slice() : [];
     // Si no está en su ruta, puede que lo hayan pasado a otra: se busca en toda la ciudad, de vez en cuando para no gastar datos
     const now = Date.now(), gone = lost.filter(w => !extra.some(x => (x.id || x.plate) === w.id));
     const due = gone.filter(w => now - (w.hunt || 0) > (w.last && now / 1000 - w.last[2] < 3600 ? 180e3 : 900e3));
@@ -1696,8 +1733,16 @@ function sendBusAlarm(w, x){
 // ---------- Barras de arriba: una sola tira cuando sigue varias cosas; se abre con ▾ ----------
 let barsOpen = false, barsHtml = '';
 // Solo se repinta si algo cambió: repintar mientras usted toca un botón hacía que el toque se perdiera
-function putBars(h){ if (h === barsHtml) return false; barsHtml = h; $('followBars').innerHTML = h; return true; }
+function putBars(h){ if (h === barsHtml) return false; barsHtml = h; $('followBars').innerHTML = h; fillAges(); return true; }
 function updateFollow(){ renderBars(); }
+// Hace cuánto reportó el bus que sigue: se escribe aparte, segundo a segundo, sin repintar los botones
+function fillAges(){
+  document.querySelectorAll('#followBars [data-age]').forEach(el => {
+    const b = followed(el.dataset.age), a = b && b.ts ? Date.now() / 1000 - b.ts : null;
+    el.textContent = a == null ? '' : ' · ' + fresh(b)[1] + ' ' + ago2(a);
+  });
+}
+setInterval(() => { if (!document.hidden) fillAges(); }, 1000);
 function renderBars(){
   const n = hls.length + follows.length, two = follows.length > 1;
   if (!n){ putBars(''); barsOpen = false; return; }
@@ -1708,7 +1753,7 @@ function renderBars(){
     const old = $('followBars').querySelector('.chips'), sl = old ? old.scrollLeft : 0;
     putBars('<div class="mini"><div class="chips">' +
       hls.map(h => '<button class="h' + h.slot + '" data-hgo="' + esc(h.name) + '">✨ ' + esc(h.name) + (cnt(h) != null ? ' · ' + cnt(h) : '') + '</button>').join('') +
-      follows.map(w => { const t = alTxt(w); return '<button class="s' + w.slot + '" data-fgo="' + esc(w.id) + '">' + (feedTs && !followed(w.id) ? '⚠️ ' : w.al || ringing(w) ? '🔔 ' : '📍 ') + esc(followName(w)) + (t ? ' · ' + esc(t) : '') + '</button>'; }).join('') +
+      follows.map(w => { const t = alTxt(w); return '<button class="s' + w.slot + '" data-fgo="' + esc(w.id) + '">' + (feedTs && !followed(w.id) ? '⚠️ ' : w.al || ringing(w) ? '🔔 ' : '📍 ') + esc(followName(w)) + (t ? ' · ' + esc(t) : '') + '<span class="age" data-age="' + esc(w.id) + '"></span></button>'; }).join('') +
       (two ? '<button class="tool" data-both="1">👀 Los 2</button>' : '') + '</div><button class="tool" data-open="1" aria-label="Ver detalles">▾</button></div>');
     const c = $('followBars').querySelector('.chips'); if (c) c.scrollLeft = sl;
     return;
@@ -1728,7 +1773,7 @@ function renderBars(){
       if (ringing(w)) txt = '¡Ya viene! ' + txt;
       else if (w.al){ const x = busToMe(b); txt += x.min != null ? ' · 🔔 pasa por usted ' + enT(x.min) : ' · 🔔 ' + x.why; }
     }
-    return '<div class="bar on s' + w.slot + (ringing(w) ? ' ring' : '') + '"><span>📍 ' + esc(txt) + '</span>' + (!b && feedTs ? '<button data-fswap="' + esc(w.id) + '" aria-label="Seguir otro bus de la misma ruta">🔁 Otro</button>' : '<button data-fal="' + esc(w.id) + '"' + (w.al ? ' class="s' + w.slot + '"' : '') + ' aria-label="' + (w.al ? 'Quitar aviso' : 'Avisarme cuando esté a 5 minutos') + '">' + (w.al ? '🔔' : '🔕') + '</button>') + '<button class="s' + w.slot + '" data-fgo="' + esc(w.id) + '">Ver</button><button data-foff="' + esc(w.id) + '" aria-label="Dejar de seguir">✕</button></div>';
+    return '<div class="bar on s' + w.slot + (ringing(w) ? ' ring' : '') + '"><span>📍 ' + esc(txt) + '<span class="age" data-age="' + esc(w.id) + '"></span></span>' + (!b && feedTs ? '<button data-fswap="' + esc(w.id) + '" aria-label="Seguir otro bus de la misma ruta">🔁 Otro</button>' : '<button data-fal="' + esc(w.id) + '"' + (w.al ? ' class="s' + w.slot + '"' : '') + ' aria-label="' + (w.al ? 'Quitar aviso' : 'Avisarme cuando esté a 5 minutos') + '">' + (w.al ? '🔔' : '🔕') + '</button>') + '<button class="s' + w.slot + '" data-fgo="' + esc(w.id) + '">Ver</button><button data-foff="' + esc(w.id) + '" aria-label="Dejar de seguir">✕</button></div>';
   }).join('') + (n > 1 ? '<div class="foot">' + (two ? '<button class="tool" data-both="1">👀 Ver los 2 buses</button>' : '') + '<button class="tool" data-open="">▴ Recoger</button></div>' : ''));
 }
 $('followBars').addEventListener('click', e => {
@@ -2192,7 +2237,7 @@ dataReady.then(() => { search(); showNear(); });
 setTimeout(() => $('me').click(), 300);
 updateHl(); checkDest(); pushStatus();
 refresh();
-setInterval(refresh, POLL);
+setInterval(poll, 1000);
 dataReady.then(loadAlerts); setInterval(loadAlerts, 120000);
 setTimeout(loadTrips, 20000); setInterval(loadTrips, 300000);
 setInterval(tick, 5000);
