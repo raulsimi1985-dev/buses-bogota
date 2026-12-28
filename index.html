@@ -610,7 +610,10 @@ function flash(kind, txt){ flashT = Date.now() + 5000; setStatus(kind, txt); set
 let pollT = 0, pollBusy = 0, slowT = 0, extraP = null;
 // Siguiendo un bus o una ruta se pregunta cada 5 s; si no, cada 15 s (así no se gastan datos de más)
 const pollEvery = () => !document.hidden && googleMode && googleUrl() === GOOGLE && (follows.length || hls.length || filter) ? POLL_FAST : POLL;
+// Con la app en segundo plano solo se consulta si está siguiendo un bus o una ruta, o si tiene un aviso puesto
+const tracking = () => !!(follows.length || hls.length || alarm || leave || dest);
 async function poll(){
+  if (document.hidden && !tracking()) return;
   const now = Date.now();
   if (now - pollT < pollEvery() - 300 || (pollBusy && now - pollBusy < 20000)) return; // no se amontonan consultas si la señal está lenta
   pollBusy = now;
@@ -2238,11 +2241,13 @@ setTimeout(() => $('me').click(), 300);
 updateHl(); checkDest(); pushStatus();
 refresh();
 setInterval(poll, 1000);
-dataReady.then(loadAlerts); setInterval(loadAlerts, 120000);
-setTimeout(loadTrips, 20000); setInterval(loadTrips, 300000);
+// Alertas, retrasos y qué tan lleno va: solo con la app a la vista; al volver, se piden si ya están viejos
+const extras = [[loadAlerts, 120000, 0], [loadTrips, 300000, Date.now() - 280000], [loadOcc, 60000, 0]];
+let extrasOn = false;
+function runExtras(){ if (document.hidden || !extrasOn) return; const now = Date.now(); for (const x of extras) if (now - x[2] >= x[1]){ x[2] = now; x[0](); } }
+dataReady.then(() => { extrasOn = true; runExtras(); }); setInterval(runExtras, 5000);
 setInterval(tick, 5000);
-loadOcc(); setInterval(loadOcc, 60000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden){ refresh(); runExtras(); } });
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
