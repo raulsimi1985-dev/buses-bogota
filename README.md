@@ -34,3 +34,4 @@ Toque un bus → **🎥 Ver en 3D**. Motor [MapLibre GL JS](https://maplibre.org
 ### Ciudad real (`ciudad3d.js`)
 
 Datos abiertos del Distrito, sin clave: foto aérea 2017 (Fuerza Aérea Colombiana y UAECD), construcciones con número de pisos (Catastro Distrital) y censo del arbolado (Jardín Botánico de Bogotá). Algunas ortofotos del Distrito tienen licencia CC BY-NC: uso no comercial, citando la fuente. Los colores de las fachadas, las ventanas y la gente de los paraderos son ambientación.
+- Estaciones: `consulta_esquemas_estaciones` de TRANSMILENIO S.A. (CC BY 4.0). Relieve de los cerros: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) en AWS. Balcones, fachadas y detalles de los buses son ambientación.

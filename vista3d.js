@@ -62,22 +62,47 @@ function boxes(list){
   }
   return new Float32Array(v);
 }
-// len = largo; front/back = si lleva cabina o cola; stripe = franja de otro color
-function body(len, col, {front = true, back = true, stripe, night}){
-  const h = len / 2, W = 1.3, glass = night ? '#ffe9a8' : '#24323f', L = [];
-  L.push([-W - .5, W + .5, -h - .4, h + .4, .02, .05, night ? '#080b10' : '#5b6067']); // sombra
-  for (const y of [-h * .62, h * .62]) for (const s of [-1, 1]) L.push([s < 0 ? -W - .06 : W - .3, s < 0 ? -W + .3 : W + .06, y - .5, y + .5, .05, 1.05, '#17191c']);
-  L.push([-W, W, -h, h, .4, 1.35, col], [-W + .05, W - .05, -h + .05, h - .05, 1.35, 2.45, glass, night]);
-  for (let y = -h; y <= h - .1; y += (2 * h - .18) / Math.max(3, Math.round(len / 1.9))) L.push([-W, W, y, y + .18, 1.35, 2.45, col]); // parales
-  L.push([-W, W, -h, h, 2.45, 2.95, col], [-W + .25, W - .25, -h + .5, h - .5, 2.95, 3.12, '#f1f3f5']);
-  if (stripe) L.push([-W - .02, W + .02, -h - .02, h + .02, .95, 1.22, stripe]);
-  if (front){
-    L.push([-W + .1, W - .1, h - .02, h + .05, 1.25, 2.5, night ? '#7f98ad' : '#1b2833'], [-.95, .95, h, h + .08, 2.55, 2.9, '#ffb000', 1]);
-    for (const s of [-1, 1]) L.push([s * .9 - .22, s * .9 + .22, h, h + .08, .62, .86, '#fffbe0', 1], [s * 1.55 - .12, s * 1.55 + .12, h - .1, h + .15, 1.7, 2.25, '#17191c']);
+// Cara de 4 puntos y rueda redonda
+const quad = (v, P, n, c, glow) => { const C = hex(c); for (const i of [0, 1, 2, 0, 2, 3]) v.push(...P[i], ...n, ...C, glow ? 1 : 0); };
+const R_LL = .5;
+function wheel(){
+  const v = [], K = 14, W = .28;
+  for (let i = 0; i < K; i++){
+    const a = i / K * 6.2832, b = (i + 1) / K * 6.2832, p = (t, r, x) => [x, Math.cos(t) * r, Math.sin(t) * r];
+    quad(v, [p(a, R_LL, -W / 2), p(b, R_LL, -W / 2), p(b, R_LL, W / 2), p(a, R_LL, W / 2)], [0, Math.cos(a), Math.sin(a)], '#17191c');
+    for (const s of [-1, 1]){ const x = s * W / 2, n = [s, 0, 0]; quad(v, [p(a, .3, x), p(b, .3, x), p(b, R_LL, x), p(a, R_LL, x)], n, '#1d1f22'); quad(v, [[x + s * .01, 0, 0], p(a, .3, x + s * .01), p(b, .3, x + s * .01), [x + s * .01, 0, 0]], n, i % 2 ? '#c9ced3' : '#7d838a'); }
   }
-  if (back) for (const s of [-1, 1]) L.push([s * 1 - .16, s * 1 + .16, -h - .06, -h, .75, 1.15, '#ff3b30', 1]);
-  return boxes(L);
+  return new Float32Array(v);
 }
+const axles = len => len > 11.5 ? [len * .33, -len * .3] : len > 9 ? [len * .32, -len * .27] : len > 8.5 ? [len * .3] : [-len * .12];
+// len = largo; front/back = si lleva cabina o cola (el articulado son dos cuerpos); stripe = franja de otro color
+function body(len, col, {front = true, back = true, stripe, night, izq}){
+  const h = len / 2, W = 1.27, glass = night ? '#ffe2a0' : '#1f2b36', low = '#' + hex(col).map(x => Math.round(x * 190).toString(16).padStart(2, '0')).join(''), L = [], v = [], hf = front ? h - .32 : h;
+  L.push([-W - .45, W + .45, -h - .35, h + .35, .02, .05, night ? '#080b10' : '#4d5257']); // sombra
+  L.push([-W, W, -h, h, .38, .72, low], [-W, W, -h, h, .72, 1.3, col], [-W, W, -h, hf, 2.42, 2.72, col], [-W + .04, W - .04, -h + .06, hf - .02, 1.3, 2.42, glass, night]);
+  const n = Math.max(3, Math.round(len / 1.7)); for (let i = 0; i <= n; i++){ const y = -h + (hf + h - .12) * i / n; L.push([-W, W, y, y + .12, 1.3, 2.42, i === 0 || i === n ? col : '#2b3138']); }
+  for (const y of axles(len)) for (const s of [-1, 1]) L.push([s < 0 ? -W - .015 : W - .3, s < 0 ? -W + .3 : W + .015, y - .64, y + .64, .38, 1.12, '#101214']); // guardabarros
+  // puertas dibujadas: en el troncal van a la izquierda; en los demás, a la derecha
+  const s = izq ? -1 : 1, D = doors(len, front); for (const y of D) L.push([s < 0 ? -W - .02 : W - .1, s < 0 ? -W + .1 : W + .02, y - .62, y + .62, .5, 2.45, '#2a3037'], [s < 0 ? -W - .035 : W - .1, s < 0 ? -W + .1 : W + .035, y - .54, y - .05, .75, 2.32, night ? '#ffe2a0' : '#5b7386', night], [s < 0 ? -W - .035 : W - .1, s < 0 ? -W + .1 : W + .035, y + .05, y + .54, .75, 2.32, night ? '#ffe2a0' : '#5b7386', night]);
+  if (stripe) L.push([-W - .012, W + .012, -h - .012, hf, .98, 1.2, stripe]);
+  // techo con bordes caídos, aire acondicionado y escotillas
+  const z = 2.72, t = 2.96, w2 = W - .22, C = '#eef1f3'; quad(v, [[-w2, -h + .1, t], [w2, -h + .1, t], [w2, hf - .1, t], [-w2, hf - .1, t]], [0, 0, 1], C); quad(v, [[W, -h, z], [W, hf, z], [w2, hf - .1, t], [w2, -h + .1, t]], [.7, 0, .7], col); quad(v, [[-W, -h, z], [-W, hf, z], [-w2, hf - .1, t], [-w2, -h + .1, t]], [-.7, 0, .7], col); quad(v, [[-W, hf, z], [W, hf, z], [w2, hf - .1, t], [-w2, hf - .1, t]], [0, .7, .7], col); quad(v, [[-W, -h, z], [W, -h, z], [w2, -h + .1, t], [-w2, -h + .1, t]], [0, -.7, .7], col);
+  if (len > 6) L.push([-.75, .75, -h * .5, -h * .5 + 2.1, t, t + .24, '#d4d9dd'], [-.62, .62, -h * .5 + .2, -h * .5 + 1.9, t + .24, t + .26, '#8d949a'], [-.35, .35, h * .35, h * .35 + .7, t, t + .08, '#c3c9ce']);
+  if (front){
+    // panorámico inclinado, tablero de la ruta, farolas y espejos
+    quad(v, [[-W + .06, h, 1.2], [W - .06, h, 1.2], [W - .06, hf, 2.44], [-W + .06, hf, 2.44]], [0, .95, .3], night ? '#6d8496' : '#22313d'); for (const q of [-1, 1]) quad(v, [[q * W, h, 1.2], [q * W, hf, 1.3], [q * W, hf, 2.44], [q * W, hf, 2.44]], [q, 0, 0], col);
+    quad(v, [[-.02, h + .01, 1.22], [.02, h + .01, 1.22], [.02, hf + .01, 2.42], [-.02, hf + .01, 2.42]], [0, 1, .2], '#0d1013'); L.push([-W, W, hf - .1, hf + .06, 2.42, 2.78, '#0b0d0f'], [-W, W, h - .02, h + .07, .36, .62, '#22262a'], [-.55, .55, h, h + .03, .7, .95, '#15181b'], [-.26, .26, h + .07, h + .09, .42, .56, '#f2c200']);
+    for (const q of [-1, 1]) L.push([q * .92 - .24, q * .92 + .24, h, h + .05, .72, .96, '#fffbe6', 1], [q * .92 - .27, q * .92 + .27, h - .01, h + .03, .69, .99, '#30363b'], [q * 1.5 - .1, q * 1.5 + .1, h - .02, h + .12, 1.75, 2.3, '#15181b'], [Math.min(q * 1.2, q * 1.5), Math.max(q * 1.2, q * 1.5), h - .06, h, 2.28, 2.34, '#15181b']);
+  }
+  if (back){ L.push([-.85, .85, -h - .02, -h, 1.55, 2.35, glass, night], [-.8, .8, -h - .03, -h, .75, 1.3, '#2a2f34'], [-W, W, -h - .06, -h + .02, .36, .6, '#22262a'], [-.26, .26, -h - .08, -h - .05, .42, .56, '#f2c200']); for (let i = 0; i < 4; i++) L.push([-.76, .76, -h - .045, -h, .82 + i * .12, .87 + i * .12, '#4a5157']); for (const q of [-1, 1]) L.push([q * 1.08 - .11, q * 1.08 + .11, -h - .05, -h, .75, 1.3, '#b3201a', night]); }
+  const B = boxes(L), o = new Float32Array(B.length + v.length); o.set(B); o.set(v, B.length); return o;
+}
+const doors = (len, front) => len < 5 ? [] : front ? (len < 10 ? [len * .1, len * .43 - .55] : [-len * .08, len * .43 - .45]) : [-len * .22, len * .18];
+// Puertas abiertas, direccionales y luz de freno: piezas aparte que se prenden cuando toca
+const openDoors = (len, front, izq) => { const L = [], s = izq ? -1 : 1, W = 1.27; for (const y of doors(len, front)) L.push([s < 0 ? -W - .05 : W, s < 0 ? -W : W + .05, y - .55, y + .55, .5, 2.4, '#fff1c4', 1], [s < 0 ? -W - .5 : W + .04, s < 0 ? -W - .04 : W + .5, y - .62, y - .56, .5, 2.4, '#5b7386'], [s < 0 ? -W - .5 : W + .04, s < 0 ? -W - .04 : W + .5, y + .56, y + .62, .5, 2.4, '#5b7386']); return boxes(L); };
+const blink = (len, q, front, back) => { const h = len / 2, L = [[q * 1.27 - .04, q * 1.27 + .04, h - 1.1, h - .85, .95, 1.12, '#ffa200', 1]]; if (front) L.push([q * 1.18 - .1, q * 1.18 + .1, h, h + .08, .72, .96, '#ffa200', 1]); if (back) L.push([q * 1.08 - .13, q * 1.08 + .13, -h - .08, -h, 1.32, 1.52, '#ffa200', 1]); return boxes(L); };
+const brake = len => boxes([-1, 1].map(q => [q * 1.08 - .13, q * 1.08 + .13, -len / 2 - .08, -len / 2, .73, 1.32, '#ff2a1c', 1]).concat([[-.4, .4, -len / 2 - .04, -len / 2, 2.42, 2.5, '#ff2a1c', 1]]));
+const CARS = {Tf: [9.2, '#c8201a', {back: false, izq: true}], Tb: [8.2, '#c8201a', {front: false, izq: true}], Z: [11, '#1b62c9', {}], A: [11, '#2c9a40', {}], D: [12, '#2c9a40', {stripe: '#c8201a', izq: true}], C: [3.4, '#e30613', {}]};
 const SCALE = 1.35; // un poquito más grandes que en la vida real, para que se vean bien en el celular
 // Una persona: piernas, camisa y cabeza
 function person(shirt, pants, skin){ const L = [[-.3, .3, -.3, .3, .01, .03, '#4a4d50']]; for (const s of [-1, 1]) L.push([s * .1 - .08, s * .1 + .08, -.1, .1, 0, .8, pants], [s * .3 - .055, s * .3 + .055, -.08, .08, .75, 1.38, shirt]); L.push([-.23, .23, -.13, .13, .78, 1.42, shirt], [-.11, .11, -.11, .11, 1.46, 1.72, skin], [-.12, .12, -.13, .08, 1.62, 1.78, '#241a14']); return boxes(L); }
@@ -92,13 +117,23 @@ class Buses {
     gl.linkProgram(p);
     this.at = ['a', 'n', 'c', 'g'].map(x => gl.getAttribLocation(p, x)); this.um = gl.getUniformLocation(p, 'u'); this.us = gl.getUniformLocation(p, 'sh');
     const mesh = d => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW); return {b, n: d.length / 10}; };
-    const set = n => ({
-      Tf: mesh(body(9.2, '#d7261e', {back: false, night: n})), Tb: mesh(body(8.2, '#d7261e', {front: false, night: n})),
-      Z: mesh(body(11, '#1f6feb', {night: n})), A: mesh(body(11, '#2ea043', {night: n})), D: mesh(body(12, '#2ea043', {stripe: '#d7261e', night: n})), C: mesh(body(3.4, '#e30613', {night: n}))
-    });
+    const set = n => Object.fromEntries(Object.entries(CARS).map(([k, [l, c, o]]) => [k, mesh(body(l, c, {...o, night: n}))]));
+    this.wheel = mesh(wheel()); this.extra = {};
+    for (const [k, [l, , o]] of Object.entries(CARS)) if (k !== 'C') this.extra[k] = {door: mesh(openDoors(l, o.front !== false, o.izq)), l: mesh(blink(l, -1, o.front !== false, o.back !== false)), r: mesh(blink(l, 1, o.front !== false, o.back !== false)), stop: o.back === false ? null : mesh(brake(l))};
+    // tablero luminoso con la ruta
+    const q = this.q = gl.createProgram(); gl.attachShader(q, sh(gl.VERTEX_SHADER, 'uniform mat4 u;attribute vec3 a;attribute vec2 t;varying vec2 v;void main(){v=t;gl_Position=u*vec4(a,1.);}')); gl.attachShader(q, sh(gl.FRAGMENT_SHADER, 'precision mediump float;varying vec2 v;uniform sampler2D s;void main(){gl_FragColor=vec4(texture2D(s,v).rgb,1.);}')); gl.linkProgram(q);
+    this.qa = [gl.getAttribLocation(q, 'a'), gl.getAttribLocation(q, 't')]; this.qu = gl.getUniformLocation(q, 'u'); this.tex = new Map();
+    const face = (y, x0, x1, z0, z1) => [x0, y, z0, 0, 1, x1, y, z0, 1, 1, x1, y, z1, 1, 0, x0, y, z0, 0, 1, x1, y, z1, 1, 0, x0, y, z1, 0, 0]; this.sg = {}; // visto de frente, la derecha del bus queda a la izquierda
+    for (const [k, [l, , o]] of Object.entries(CARS)) if (o.front !== false && k !== 'C'){ const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(face(l / 2 - .32 + .075, 1.12, -1.12, 2.45, 2.75)), gl.STATIC_DRAW); this.sg[k] = b; }
     this.sets = [set(false), set(true)]; this.people = GENTE.map(g => mesh(person(...g)));
   }
-  onRemove(map, gl){ for (const s of [...this.sets, this.people]) for (const k in s) gl.deleteBuffer(s[k].b); gl.deleteProgram(this.p); }
+  sign(gl, txt){
+    let t = this.tex.get(txt); if (t) return t; if (this.tex.size > 60){ const [k, x] = this.tex.entries().next().value; gl.deleteTexture(x); this.tex.delete(k); }
+    const c = document.createElement('canvas'); c.width = 512; c.height = 64; const x = c.getContext('2d'); x.fillStyle = '#0a0b0c'; x.fillRect(0, 0, 512, 64); x.fillStyle = '#ffb21a'; x.textBaseline = 'middle'; const [a, b] = txt.split('|');
+    x.font = '800 50px Arial, sans-serif'; x.fillText(a, 10, 35, 190); const w = Math.min(190, x.measureText(a).width) + 28; x.font = '700 38px Arial, sans-serif'; x.fillText(b.toUpperCase(), w, 35, 502 - w); x.fillStyle = 'rgba(0,0,0,.28)'; for (let i = 0; i < 512; i += 4) x.fillRect(i, 0, 1, 64); for (let i = 0; i < 64; i += 4) x.fillRect(0, i, 512, 1);
+    t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); this.tex.set(txt, t); return t;
+  }
+  onRemove(map, gl){ for (const t of this.tex.values()) gl.deleteTexture(t); for (const k in this.sg) gl.deleteBuffer(this.sg[k]); gl.deleteBuffer(this.wheel.b); for (const k in this.extra) for (const e of Object.values(this.extra[k])) e && gl.deleteBuffer(e.b); gl.deleteProgram(this.q); for (const s of [...this.sets, this.people]) for (const k in s) gl.deleteBuffer(s[k].b); gl.deleteProgram(this.p); }
   render(gl, args){
     const M = args.defaultProjectionData ? args.defaultProjectionData.mainMatrix : args;
     gl.useProgram(this.p); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); gl.disable(gl.STENCIL_TEST);
@@ -106,15 +141,21 @@ class Buses {
     for (const x of this.list){
       const g = typeof x.k === 'number', m = g ? this.people[x.k] : this.sets[this.night ? 1 : 0][x.k]; if (!m) continue;
       const o = maplibregl.MercatorCoordinate.fromLngLat([x.p[1], x.p[0]]), s = o.meterInMercatorCoordinateUnits() * (g ? 1.15 : SCALE), r = x.h * Math.PI / 180, S = Math.sin(r) * s, C = Math.cos(r) * s;
-      const T = [C, S, 0, 0, S, -C, 0, 0, 0, 0, s, 0, o.x, o.y, 0, 1], R = new Float32Array(16);
-      for (let c = 0; c < 4; c++) for (let w = 0; w < 4; w++){ let t = 0; for (let k = 0; k < 4; k++) t += M[k * 4 + w] * T[c * 4 + k]; R[c * 4 + w] = t; }
-      gl.uniformMatrix4fv(this.um, false, R);
-      gl.bindBuffer(gl.ARRAY_BUFFER, m.b);
-      this.at.forEach((a, i) => { if (a < 0) return; gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, i < 3 ? 3 : 1, gl.FLOAT, false, 40, i * 12); });
-      gl.drawArrays(gl.TRIANGLES, 0, m.n);
+      const T = [C, S, 0, 0, S, -C, 0, 0, 0, 0, s, 0, o.x, o.y, 0, 1], R = mul(M, T);
+      const put = (mat, me) => { gl.uniformMatrix4fv(this.um, false, mat); gl.bindBuffer(gl.ARRAY_BUFFER, me.b); this.at.forEach((a, i) => { if (a < 0) return; gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, i < 3 ? 3 : 1, gl.FLOAT, false, 40, i * 12); }); gl.drawArrays(gl.TRIANGLES, 0, me.n); };
+      put(R, m); if (g || !x.x || x.k === 'C') continue; // de lejos basta con el cuerpo
+      const len = CARS[x.k][0], e = this.extra[x.k], q = x.x, a = -q.a / (R_LL * SCALE) % 6.2832, ca = Math.cos(a), sa = Math.sin(a);
+      for (const y of axles(len)) for (const d of [-1, 1]) put(mul(R, [1, 0, 0, 0, 0, ca, sa, 0, 0, -sa, ca, 0, d * 1.16, y, R_LL, 1]), this.wheel);
+      if (q.door) put(R, e.door); if (q.stop && e.stop) put(R, e.stop); if (q.turn && q.on) put(R, q.turn < 0 ? e.l : e.r);
+      if (this.sg[x.k] && q.txt){
+        gl.activeTexture(gl.TEXTURE0); const t = this.sign(gl, q.txt); gl.useProgram(this.q); gl.uniformMatrix4fv(this.qu, false, R); gl.bindTexture(gl.TEXTURE_2D, t); gl.bindBuffer(gl.ARRAY_BUFFER, this.sg[x.k]);
+        for (const a of this.at) if (a >= 0) gl.disableVertexAttribArray(a);
+        gl.enableVertexAttribArray(this.qa[0]); gl.vertexAttribPointer(this.qa[0], 3, gl.FLOAT, false, 20, 0); gl.enableVertexAttribArray(this.qa[1]); gl.vertexAttribPointer(this.qa[1], 2, gl.FLOAT, false, 20, 12); gl.drawArrays(gl.TRIANGLES, 0, 6); gl.bindTexture(gl.TEXTURE_2D, null); gl.disableVertexAttribArray(this.qa[0]); gl.disableVertexAttribArray(this.qa[1]); gl.useProgram(this.p);
+      }
     }
   }
 }
+function mul(M, T){ const R = new Float32Array(16); for (let c = 0; c < 4; c++) for (let w = 0; w < 4; w++){ let t = 0; for (let k = 0; k < 4; k++) t += M[k * 4 + w] * T[c * 4 + k]; R[c * 4 + w] = t; } return R; }
 
 // ---------- La pantalla ----------
 const css = `#v3{position:fixed;inset:0;z-index:5000;background:#0d1117;color:#fff;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
@@ -122,7 +163,7 @@ const css = `#v3{position:fixed;inset:0;z-index:5000;background:#0d1117;color:#f
 #v3 .card{flex:1;min-width:0;background:rgba(13,17,23,.86);border-radius:16px;padding:10px 14px;font-size:15px;line-height:1.35}
 #v3 .tag{display:inline-block;border-radius:8px;padding:1px 9px;font-weight:800;margin-right:6px}#v3 .sub{color:#c3ccd6;font-size:13px;margin-top:3px}
 #v3 button{pointer-events:auto;border:0;color:#fff;background:rgba(13,17,23,.86);border-radius:14px;font-size:15px;min-height:46px;padding:0 14px;cursor:pointer}#v3 .x{width:46px;padding:0;font-size:19px;flex:none}
-#v3 .col3{display:flex;flex-direction:column;gap:8px}#v3 .col3 button{width:46px;padding:0;font-size:20px;flex:none}#v3 .cams{position:absolute;left:12px;right:12px;bottom:calc(34px + env(safe-area-inset-bottom));display:flex;gap:8px;justify-content:center}#v3 .cams button{flex:1;max-width:150px}#v3 .cams .on{background:#d7261e;font-weight:700}
+#v3 .col3{display:flex;flex-direction:column;gap:8px}#v3 .col3 button{width:46px;padding:0;font-size:20px;flex:none}#v3 .cams{position:absolute;left:12px;right:12px;bottom:calc(46px + env(safe-area-inset-bottom));display:flex;gap:8px;justify-content:center}#v3 .cams button{flex:1;max-width:150px}#v3 .cams .on{background:#d7261e;font-weight:700}
 #v3 .load{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:30px;font-size:17px;background:#0d1117}#v3 .load[hidden]{display:none}#v3 .maplibregl-ctrl-attrib{font-size:10px}`;
 let V = null;
 const near = (a, b, k) => a + (b - a) * k, turn = (a, b, k) => a + (((b - a + 540) % 360) - 180) * k;
@@ -162,7 +203,7 @@ async function open(api, id){
     map.on('error', () => {}); // una teja que no baje no daña la vista
     await new Promise((ok, no) => { map.once('style.load', ok); setTimeout(() => no(new Error('El mapa 3D no cargó. Revise la señal e intente otra vez.')), 25000); });
     if (V !== v) return;
-    v.layer = new Buses(night); v.city = new Ciudad3D.City(() => note(v)); map.addLayer(v.city.ground, 'edificios');
+    v.layer = new Buses(night); v.city = new Ciudad3D.City(() => note(v)); map.addLayer(v.city.ground, 'edificios'); v.hills = new Ciudad3D.Hills(); map.addLayer(v.hills.layer, 'edificios');
     if (b.m){
       const d = b.m.d, c = api.info(b).color, gj = f => ({type: 'geojson', data: {type: 'FeatureCollection', features: f}});
       map.addSource('ruta', gj([{type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: d.s.map(p => [p[1], p[0]])}}]));
@@ -171,11 +212,11 @@ async function open(api, id){
       map.addLayer({id: 'paradas', type: 'circle', source: 'paradas', paint: {'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 15, 2, 20, 34], 'circle-color': '#ffd54a', 'circle-stroke-color': '#1b1f24', 'circle-stroke-width': 2, 'circle-pitch-alignment': 'map'}}, 'edificios');
     }
     map.addLayer(v.city.solid); map.addLayer(v.layer);
-    v.stops = b.m ? api.stops(b.m.d) : []; if (v.city.bad) v.real = false; mode(v);
+    v.stops = b.m && api.type(b) !== 'T' ? api.stops(b.m.d) : []; if (v.city.bad) v.real = false; mode(v);
     if (b.m) map.addLayer({id: 'nombres', type: 'symbol', source: 'paradas', minzoom: 14, layout: {'text-field': ['concat', '🚏 ', ['get', 'n']], 'text-font': ['Noto Sans Regular'], 'text-size': 14, 'text-offset': [0, -1.6], 'text-anchor': 'bottom', 'text-max-width': 12}, paint: {'text-color': '#1b1f24', 'text-halo-color': '#ffd54a', 'text-halo-width': 2.5}});
     touch(v); v.raf = requestAnimationFrame(t => frame(v, t));
     await Promise.race([new Promise(ok => map.once('idle', ok)), new Promise(ok => setTimeout(ok, 5000))]);
-    if (V === v) q('.load').hidden = true;
+    if (V === v){ q('.load').hidden = true; setTimeout(() => { const a = el.querySelector('.maplibregl-ctrl-attrib'); if (a){ a.classList.remove('maplibregl-compact-show'); a.removeAttribute('open'); } }, 3500); } // los créditos quedan en la ⓘ
   } catch(e){ if (V === v) fail(/webgl/i.test(e.message || '') ? 'Este celular o navegador no permite gráficos 3D.' : e.message || 'No se pudo abrir la vista 3D.'); }
 }
 // 🌎 Ciudad real (foto aérea, edificios y árboles) o 🗺️ dibujo sencillo, que gasta menos datos
@@ -186,7 +227,7 @@ function mode(v){
   m.setPaintProperty('bg', 'background-color', v.real ? '#8b9478' : P.bg); m.setSky({'sky-color': P.sky, 'horizon-color': P.hor, 'fog-color': P.hor, 'sky-horizon-blend': .7, 'horizon-fog-blend': .6, 'fog-ground-blend': .6, 'atmosphere-blend': 0});
   m.setPaintProperty('calles', 'text-color', P.txt); m.setPaintProperty('calles', 'text-halo-color', P.halo);
   if (m.getLayer('ruta')){ m.setPaintProperty('ruta', 'line-opacity', v.real ? .42 : .75); m.setPaintProperty('ruta', 'line-width', wide(v.real ? 1 : 1.6)); }
-  v.city.on = v.real; v.layer.night = v.night && !v.real; v.oT = 0;
+  v.city.on = v.hills.on = v.real; v.layer.night = v.night && !v.real; v.oT = 0;
   v.el.querySelector('.md').textContent = v.real ? '🗺️' : '🌎'; note(v);
 }
 function note(v){ const c = v.city; v.msg = !v.real ? '' : c.good ? ([...c.ch.values()].some(x => !x.solid && x.d < 260) ? '🏗️ Levantando edificios…' : '') : c.fail > 3 ? '⚠ La foto de la ciudad no carga; toque 🗺️ para ver el dibujo' : '🌎 Bajando la foto de la ciudad…'; }
@@ -232,12 +273,17 @@ function step(v, b, dt){
   s.seen = v.now; return s;
 }
 function parts(v, b, s, out){
-  const k = v.api.type(b);
-  if (k !== 'T'){ out.push({k, p: s.p, h: s.h}); return; }
+  const k = v.api.type(b); let x = null;
+  if (Math.hypot(...vec(v.pos, s.p)) < 190){ // detalles solo en los buses cercanos
+    if (!s.txt){ const i = v.api.info(b); s.txt = i.short + '|' + (i.long || ''); }
+    if (v.now - (s.dt || 0) > 400 && s.d){ s.dt = v.now; const H = headOf(s.d, s.a + 32, v.api), t = H == null ? 0 : ((H - s.h + 540) % 360) - 180; s.turn = Math.abs(t) > 28 && Math.abs(t) < 150 ? Math.sign(t) : 0; const p = s.d.pa ? s.d.pa.some(q => Math.abs(q - s.a) < 40) : false; s.stop = s.v < (s.pv || 0) - .12 || s.v < .4; s.pv = s.v; s.door = s.v < .35 && p; }
+    x = {a: s.a || 0, txt: s.txt, turn: s.turn, on: Math.floor(v.now / 380) % 2, stop: s.stop, door: s.door};
+  }
+  if (k !== 'T'){ out.push({k, p: s.p, h: s.h, x}); return; }
   // articulado: el vagón de atrás va por la curva, no derecho
   const g = 9 * SCALE; let p, h;
   if (s.d && s.a > g){ p = v.api.pointAt(s.d, s.a - g); h = headOf(s.d, s.a - g, v.api) ?? s.h; } else { const r = s.h * Math.PI / 180; p = off(s.p, -Math.sin(r) * g, -Math.cos(r) * g); h = s.h; }
-  out.push({k: 'Tf', p: s.p, h: s.h}, {k: 'Tb', p, h});
+  out.push({k: 'Tf', p: s.p, h: s.h, x}, {k: 'Tb', p, h, x: x && {...x, txt: ''}});
 }
 function frame(v, t){
   if (V !== v) return;
@@ -275,7 +321,7 @@ function hud(v){
   const age = b.ts ? Date.now() / 1000 - b.ts : 0, km = Math.round((s ? s.v : b.speed || 0) * 3.6);
   const h = '<span class="tag" style="background:' + e(i.color) + '">' + e(i.short) + '</span><b>' + e(i.long || '') + '</b><div class="sub">' + (n ? '🚏 Próxima: <b>' + e(n.name) + '</b> · ' + e(n.dist) + '<br>' : '') + '⏱ ~' + km + ' km/h · ' + (age > 180 ? '⚠ sin dato nuevo ' : 'dato real de ') + e(A.ago(age)) + (v.msg ? '<br>' + e(v.msg) : '') + '</div>';
   if (h !== v.h) v.el.querySelector('.card').innerHTML = v.h = h;
-  if (v.city && v.pos && v.real) v.city.update(v.pos, s ? s.h : 0);
+  if (v.city && v.pos && v.real) { v.city.update(v.pos, s ? s.h : 0); v.hills.update(v.pos); }
   // los otros buses que se ven alrededor
   if (v.pos && Date.now() - (v.oT || 0) > 2500){
     v.oT = Date.now(); v.others = A.all().filter(x => (x.id || x.plate) !== v.id && Math.hypot(...vec(v.pos, [x.lat, x.lon])) < 900).slice(0, 60);

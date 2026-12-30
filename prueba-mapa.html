@@ -1,8 +1,0 @@
-<!doctype html><meta charset="utf-8"><title>Prueba</title><pre id="o" style="white-space:pre-wrap"></pre><script>
-const o=document.getElementById('o'),log=t=>o.textContent+=t+'\n',B='https://gis.transmilenio.gov.co/arcgis/rest/services/Troncal/consulta_esquemas_estaciones/MapServer';
-const j=async u=>(await fetch(u)).json();
-(async()=>{try{const m=await j(B+'?f=json');for(const l of m.layers||[]){const d=await j(B+'/'+l.id+'?f=json');log(l.id+' '+l.name+' '+d.geometryType+' '+(d.fields||[]).map(f=>f.name).join(','));
-const n=await j(B+'/'+l.id+'/query?where=1%3D1&returnCountOnly=true&f=json');log(' total '+JSON.stringify(n));
-const q=await j(B+'/'+l.id+'/query?where=1%3D1&outFields=*&geometry=-74.0632,4.6555,-74.0612,4.6585&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&geometryPrecision=6&f=geojson');log(' C72: '+(q.features||[]).length);(q.features||[q]).slice(0,40).forEach((f,i)=>log('  '+JSON.stringify(f.properties)+(i<3?JSON.stringify(f.geometry).slice(0,420):JSON.stringify(f.geometry||0).length)))}}catch(e){log('FALLA est '+e)}
-try{const r=await fetch('https://s3.amazonaws.com/elevation-tiles-prod/terrarium/11/602/997.png');const b=await createImageBitmap(await r.blob());const c=document.createElement('canvas');c.width=c.height=256;const x=c.getContext('2d');x.drawImage(b,0,0);let mx=0;const d=x.getImageData(0,0,256,256).data;const a=[];for(let i=0;i<d.length;i+=4){const h=d[i]*256+d[i+1]+d[i+2]/256-32768;mx=Math.max(mx,h);a.push(h)}a.sort((p,q)=>p-q);log('relieve '+r.status+' max '+mx+' med '+a[a.length>>1]+' min '+a[0])}catch(e){log('FALLA relieve '+e)}
-log('FIN')})()</script>
