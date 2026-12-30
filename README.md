@@ -26,3 +26,7 @@ En Cloudflare, dentro del Worker `radar`:
 Para comprobar la versión: abrir el Worker con `?tm=1&box=0,0,0,0`; debe responder `"v":3`.
 
 El mapa usa [Leaflet](https://leafletjs.com) 1.9.4 (licencia BSD-2), guardado en `leaflet/` para que la app abra sin señal.
+
+## Vista 3D (`vista3d.js`)
+
+Toque un bus → **🎥 Ver en 3D**. Motor [MapLibre GL JS](https://maplibre.org) 5.24.0 (BSD-3) y mapa de [OpenFreeMap](https://openfreemap.org) (gratis, sin clave) con datos de © OpenStreetMap y © OpenMapTiles. Se descarga solo al abrirla.

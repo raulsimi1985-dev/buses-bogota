@@ -419,7 +419,7 @@ async function tryFetch(s){
 
 const googleUrl = () => { const own = (store.get('proxy') || '').trim(); return own.includes('script.google') ? own : GOOGLE; };
 let serverV = 1; // versión del servidor propio: desde la 2 sabe avisar por un bus específico
-let googleMode = false, nearMode = false;
+let googleMode = false, nearMode = false, v3 = null; // v3: el bus que se está viendo en 3D y por dónde va
 const NEAR = 0.02; // unos 2 km alrededor de usted
 // Buses de unas rutas (para los tiempos de llegada cuando solo bajamos los cercanos)
 const routeBusCache = {};
@@ -443,7 +443,8 @@ async function getGoogle(url){
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 25000);
   try {
     let q;
-    if (filter) q = 'routes=' + enc(filter.join(','));
+    if (v3) q = 'box=' + [v3.p[0] - 0.013, v3.p[1] - 0.013, v3.p[0] + 0.013, v3.p[1] + 0.013].map(x => x.toFixed(4)).join(','); // vista 3D: solo lo que rodea al bus
+    else if (filter) q = 'routes=' + enc(filter.join(','));
     else if (me && !userMoved && map.getZoom() >= 15){ nearMode = true; q = 'box=' + [me[0] - NEAR, me[1] - NEAR, me[0] + NEAR, me[1] + NEAR].map(x => x.toFixed(4)).join(','); }
     else { nearMode = false; const b = map.getBounds().pad(0.2); q = 'box=' + [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map(x => x.toFixed(4)).join(','); }
     const box = q.startsWith('box=') ? q.slice(4).split(',').map(Number) : null;
@@ -609,7 +610,7 @@ let flashT = 0; // mientras se muestra un mensaje del botón Actualizar, el letr
 function flash(kind, txt){ flashT = Date.now() + 5000; setStatus(kind, txt); setTimeout(tick, 5100); }
 let pollT = 0, pollBusy = 0, slowT = 0, extraP = null;
 // Siguiendo un bus o una ruta se pregunta cada 5 s; si no, cada 15 s (así no se gastan datos de más)
-const pollEvery = () => !document.hidden && googleMode && googleUrl() === GOOGLE && (follows.length || hls.length || filter) ? POLL_FAST : POLL;
+const pollEvery = () => !document.hidden && googleMode && googleUrl() === GOOGLE && (follows.length || hls.length || filter || v3) ? POLL_FAST : POLL;
 // Con la app en segundo plano solo se consulta si está siguiendo un bus o una ruta, o si tiene un aviso puesto
 const tracking = () => !!(follows.length || hls.length || alarm || leave || dest);
 async function poll(){
@@ -754,7 +755,7 @@ function popupHtml(b){
     (b.plate ? '<br><span class="muted">Placa ' + esc(b.plate) + '</span>' : '') +
     (age ? '<br><span class="muted">' + fresh(b)[1] + ' Reportó ' + age + ' · ' + fresh(b)[2] + '</span>' : '') +
     delayHtml(b) + occBox(b) +
-    ((b.id || b.plate) ? '<br>' + followBtns(b.id || b.plate) + ' <button class="pbtn" style="background:#25d366" data-share="' + esc(b.id || b.plate) + '">📲 Compartir</button>' : '');
+    ((b.id || b.plate) ? '<br>' + followBtns(b.id || b.plate) + ' <button class="pbtn" style="background:#25d366" data-share="' + esc(b.id || b.plate) + '">📲 Compartir</button> <button class="pbtn" style="background:#6d28d9" data-v3="' + esc(b.id || b.plate) + '">🎥 Ver en 3D</button>' : '');
 }
 
 // ---------- Movimiento suave ----------
@@ -771,7 +772,7 @@ let mapBusy = false;
 map.on('movestart zoomstart', () => { mapBusy = true; });
 map.on('moveend zoomend', () => { mapBusy = false; });
 setInterval(() => {
-  if (document.hidden || mapBusy || map.getZoom() < 13 || live.length > 1500) return;
+  if (document.hidden || v3 || mapBusy || map.getZoom() < 13 || live.length > 1500) return;
   const vb = map.getBounds().pad(0.1);
   for (const it of live){
     const b = it.b;
@@ -1817,7 +1818,7 @@ function renderBars(){
       if (ringing(w)) txt = '¡Ya viene! ' + txt;
       else if (w.al){ const x = busToMe(b); txt += x.min != null ? ' · 🔔 pasa por usted ' + enT(x.min) : ' · 🔔 ' + x.why; }
     }
-    return '<div class="bar on s' + w.slot + (ringing(w) ? ' ring' : '') + '"><span>📍 ' + esc(txt) + '<span class="age" data-age="' + esc(w.id) + '"></span></span>' + (!b && feedTs ? '<button data-fswap="' + esc(w.id) + '" aria-label="Seguir otro bus de la misma ruta">🔁 Otro</button>' : '<button data-fal="' + esc(w.id) + '"' + (w.al ? ' class="s' + w.slot + '"' : '') + ' aria-label="' + (w.al ? 'Quitar aviso' : 'Avisarme cuando esté a 5 minutos') + '">' + (w.al ? '🔔' : '🔕') + '</button>') + '<button class="s' + w.slot + '" data-fgo="' + esc(w.id) + '">Ver</button><button data-foff="' + esc(w.id) + '" aria-label="Dejar de seguir">✕</button></div>';
+    return '<div class="bar on s' + w.slot + (ringing(w) ? ' ring' : '') + '"><span>📍 ' + esc(txt) + '<span class="age" data-age="' + esc(w.id) + '"></span></span>' + (!b && feedTs ? '<button data-fswap="' + esc(w.id) + '" aria-label="Seguir otro bus de la misma ruta">🔁 Otro</button>' : '<button data-f3d="' + esc(w.id) + '" aria-label="Ver este bus en 3D">🎥 3D</button><button data-fal="' + esc(w.id) + '"' + (w.al ? ' class="s' + w.slot + '"' : '') + ' aria-label="' + (w.al ? 'Quitar aviso' : 'Avisarme cuando esté a 5 minutos') + '">' + (w.al ? '🔔' : '🔕') + '</button>') + '<button class="s' + w.slot + '" data-fgo="' + esc(w.id) + '">Ver</button><button data-foff="' + esc(w.id) + '" aria-label="Dejar de seguir">✕</button></div>';
   }).join('') + (n > 1 ? '<div class="foot">' + (two ? '<button class="tool" data-both="1">👀 Ver los 2 buses</button>' : '') + '<button class="tool" data-open="">▴ Recoger</button></div>' : ''));
 }
 $('followBars').addEventListener('click', e => {
@@ -1826,6 +1827,7 @@ $('followBars').addEventListener('click', e => {
   if (q.open != null){ barsOpen = !!q.open; renderBars(); }
   else if (q.hgo) showHl(hls.filter(h => h.name === q.hgo));
   else if (q.hoff) clearHl(q.hoff);
+  else if (q.f3d) open3D(q.f3d);
   else if (q.fal) toggleAl(q.fal);
   else if (q.foff){ const w = follows.find(x => x.id === q.foff); if (w && w.al) sendBusAlarm(w, null); follows = follows.filter(x => x !== w); if (followCam === q.foff) followCam = 'both'; saveFollows(); renderBars(); draw(); }
   else if (q.fswap){ const w = follows.find(x => x.id === q.fswap); if (w) swapLost(w); }
@@ -1863,6 +1865,7 @@ setInterval(() => {
 // Botones dentro de ventanitas y listas
 document.addEventListener('click', e => {
   const f = e.target.closest('[data-follow]'); if (f){ e.preventDefault(); followBus(f.dataset.follow, f.dataset.swap); return; }
+  const v3b = e.target.closest('[data-v3]'); if (v3b){ e.preventDefault(); open3D(v3b.dataset.v3); return; }
   const sh = e.target.closest('[data-share]'); if (sh){ e.preventDefault(); shareBus(sh.dataset.share); return; }
   const oc = e.target.closest('[data-occ]'); if (oc){ e.preventDefault(); e.stopPropagation(); const i = oc.dataset.occ.lastIndexOf('|'); sendOcc(oc.dataset.occ.slice(0, i), +oc.dataset.occ.slice(i + 1)); return; }
   const lv = e.target.closest('[data-leave]'); if (lv){ e.preventDefault(); e.stopPropagation(); const [sid, short, label] = lv.dataset.leave.split('|'); $('stopDlg').close(); setLeave(sid, short, label); return; }
@@ -1929,6 +1932,27 @@ function checkDest(){
     beep(); setTimeout(beep, 1200);
     try { if ('Notification' in window && Notification.permission === 'granted') notify('¡Bájese pronto!', {body: 'Ya va llegando a ' + dest.name + '.', icon: 'icon-192.png', tag: 'dest', requireInteraction: true}); } catch(e){}
   }
+}
+
+// ---------- 🎥 Vista 3D ----------
+const v3api = {
+  esc, ago, pointAt, along: projAlong, type: b => busType(b.route), info: b => busLabel(b),
+  get: id => buses.find(x => (x.id || x.plate) === id), all: () => buses.filter(alive),
+  stops: d => d.p.map(s => stopById[s]).filter(Boolean),
+  match: list => Promise.all([...new Set(list.map(b => b.route))].map(async r => { const ds = await loadPath(r); if (ds.length) for (const b of list) if (b.route === r && !b.m) matchBus(b, ds); })),
+  next(b, a){ if (!b.m) return null; const d = b.m.d; if (a == null) a = projAlong(b); if (!d.pa) stopsBetween(d, 0, 0); const i = d.pa.findIndex(x => x > a + 15), st = i >= 0 && stopById[d.p[i]]; return st ? {name: st[1], dist: kmTxt(d.pa[i] - a)} : null; },
+  setPos(p){ if (v3) v3.p = p; },
+  onClose(){ const p = v3 && v3.p; v3 = null; if (p) map.setView(p, Math.max(map.getZoom(), 16), {animate: false}); refresh(); }
+};
+let v3busy = false;
+async function open3D(id){
+  const b = buses.find(x => (x.id || x.plate) === id); if (!b || v3busy) return;
+  v3busy = true; map.closePopup();
+  try {
+    if (!window.Vista3D) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'vista3d.js'; s.onload = ok; s.onerror = () => { s.remove(); no(); }; document.head.append(s); });
+    v3 = {id, p: [b.lat, b.lon]}; userMoved = true; followPaused = true; Vista3D.open(v3api, id); setTimeout(refresh, 0);
+  } catch(e){ v3 = null; flash('bad', 'No se pudo abrir la vista 3D. Revise la señal'); }
+  finally { v3busy = false; }
 }
 
 // ---------- 📲 Compartir un bus ----------
