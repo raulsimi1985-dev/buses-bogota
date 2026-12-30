@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><title>Prueba</title><pre id="o" style="white-space:pre-wrap"></pre><script>
+const o=document.getElementById('o'),log=t=>o.textContent+=t+'\n',j=async u=>(await fetch(u)).json(),G='https://gis.transmilenio.gov.co/arcgis/rest/services';
+(async()=>{try{
+const R=await j('data/routes.json'),ids=Object.keys(R).filter(r=>R[r][3]==='1');const seg=[];const K=111320;
+await Promise.all(ids.map(async r=>{const d=(await j('data/r/'+r+'.json'))[0];for(let i=1;i<d.s.length;i++)seg.push([d.s[i-1][1]*K*.9966,d.s[i-1][0]*K,d.s[i][1]*K*.9966,d.s[i][0]*K])}));
+const f=(await j(G+'/Troncal/consulta_esquemas_estaciones/MapServer/0/query?where=1%3D1&outFields=secciontipo,tipo,estacion,externa,objectid&outSR=4326&geometryPrecision=6&f=geojson')).features;
+log('piezas '+f.length+' rutas '+ids.length);const T={},ej=[];
+for(const x of f){const P=(x.geometry.type==='MultiPolygon'?x.geometry.coordinates.map(p=>p[0]):[x.geometry.coordinates[0]]).map(r=>r.map(q=>[q[0]*K*.9966,q[1]*K]));const t=x.properties.secciontipo;const S=T[t]=T[t]||{n:0,cruza:0,largo:0,ang:[]};S.n++;
+let best=null;for(const p of P){let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;p.forEach(q=>{x0=Math.min(x0,q[0]);x1=Math.max(x1,q[0]);y0=Math.min(y0,q[1]);y1=Math.max(y1,q[1])});
+let L=0,ax=0;for(let i=1;i<p.length;i++){const l=Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);if(l>L){L=l;ax=Math.atan2(p[i][1]-p[i-1][1],p[i][0]-p[i-1][0])}}
+for(const s of seg){if(Math.max(s[0],s[2])<x0||Math.min(s[0],s[2])>x1||Math.max(s[1],s[3])<y0||Math.min(s[1],s[3])>y1)continue;const ts=[];for(let i=1;i<p.length;i++){const[a,b]=[p[i-1],p[i]],rx=s[2]-s[0],ry=s[3]-s[1],qx=b[0]-a[0],qy=b[1]-a[1],D=rx*qy-ry*qx;if(!D)continue;const t=((a[0]-s[0])*qy-(a[1]-s[1])*qx)/D,u=((a[0]-s[0])*ry-(a[1]-s[1])*rx)/D;if(t>=0&&t<=1&&u>=0&&u<=1)ts.push(t)}
+if(ts.length>1){const l=(Math.max(...ts)-Math.min(...ts))*Math.hypot(s[2]-s[0],s[3]-s[1]);if(!best||l>best.l){let an=Math.abs(Math.atan2(s[3]-s[1],s[2]-s[0])-ax)*180/Math.PI%180;if(an>90)an=180-an;best={l,an,L,nv:p.length-1}}}}}
+if(best){S.cruza++;S.ang.push(Math.round(best.an)+'°/'+Math.round(best.l)+'m')}
+const c=x.geometry.type==='MultiPolygon'?x.geometry.coordinates[0][0][0]:x.geometry.coordinates[0][0];if(best&&best.an>40&&ej.length<14)ej.push(x.properties.estacion+' '+x.properties.tipo+' ext='+x.properties.externa+' v'+best.nv+' L'+Math.round(best.L)+' '+Math.round(best.an)+'° '+Math.round(best.l)+'m')}
+for(const t in T)log(t+' n='+T[t].n+' cruza='+T[t].cruza+' '+T[t].ang.slice(0,18).join(' '));log('EJ '+ej.join(' | '));
+}catch(e){log('FALLA '+e+e.stack)}
+try{const r=await j(G+'?f=json');log('CARPETAS '+r.folders.join(','));for(const c of ['',...r.folders]){try{const s=await j(G+(c?'/'+c:'')+'?f=json');log(c+': '+[...new Set((s.services||[]).filter(x=>x.type==='MapServer'||x.type==='FeatureServer').map(x=>x.name.split('/').pop()))].join(', '))}catch(e){log(c+' x')}}}catch(e){log('F2 '+e)}
+log('FIN')})()</script>
