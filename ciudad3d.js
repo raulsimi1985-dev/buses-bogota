@@ -61,13 +61,36 @@ function station(M, p, kind){
   up.forEach((a, i) => { const b = up[(i + 1) % up.length], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1; wall(a, b, top, top + .38, 0, red, 170, dy / L, -dx / L, 0); });
   for (const i of ears(up)) M.v(up[i][0], up[i][1], top + .38, 0, 0, [214, 219, 222], 170, 0, 0, 1);
 }
-function build(ch, casas, arboles, estac){
-  const M = new Mesh(24000), inside = (x, y) => Math.abs(x) <= ch.h && Math.abs(y) <= ch.h, uv = (x, y) => [.5 + x / (2 * ch.h * (1 + 2 * PAD)), .5 - y / (2 * ch.h * (1 + 2 * PAD))], W = [255, 255, 255];
-  const wag = [];
-  for (const f of estac || []){
-    const g = f.geometry; if (!g) continue; const kind = f.properties.secciontipo;
-    for (const poly of g.type === 'MultiPolygon' ? g.coordinates : [g.coordinates]){ const [p, area] = ring(poly, ch.loc); if (p.length < 3 || area < 5 || area > 6000) continue; const cx = p.reduce((s, q) => s + q[0], 0) / p.length, cy = p.reduce((s, q) => s + q[1], 0) / p.length; wag.push([cx, cy]); if (inside(cx, cy)) station(M, p, kind); }
+// Puente peatonal: tablero alto con baranda, para que los buses pasen por debajo
+function bridge(M, p, free){
+  const Z0 = 5.3, Z1 = 5.65, G = [150, 156, 160];
+  p.forEach((a, i) => { const b = p[(i + 1) % p.length], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy); if (L < .1) return; const o = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], tx = dx / L, ty = dy / L;
+    slab(M, o, tx, ty, ty, -tx, L / 2, -.1, 0, Z0, Z1, G); slab(M, o, tx, ty, ty, -tx, L / 2, -.06, 0, Z1 + .95, Z1 + 1.05, [196, 40, 34]); for (let k = 0; k <= L; k += 1.6) slab(M, [a[0] + tx * k, a[1] + ty * k], tx, ty, ty, -tx, .04, -.08, 0, Z1, Z1 + 1, G);
+    if (free(a)) slab(M, a, tx, ty, ty, -tx, .22, -.44, 0, 0, Z0, [128, 132, 135]); });
+  for (const i of ears(p)) M.v(p[i][0], p[i][1], Z1, 0, 0, [176, 178, 178], 170, 0, 0, 1);
+}
+const dseg = (q, a, b) => { const x = b[0] - a[0], y = b[1] - a[1], t = Math.max(0, Math.min(1, ((q[0] - a[0]) * x + (q[1] - a[1]) * y) / (x * x + y * y || 1e-9))); return Math.hypot(q[0] - a[0] - t * x, q[1] - a[1] - t * y); };
+const axis = p => { let L = 0, r = [1, 0]; p.forEach((a, i) => { const b = p[(i + 1) % p.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > L){ L = l; r = [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; } }); return r; };
+const within = (q, p) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > q[1]) !== (p[j][1] > q[1]) && q[0] < (p[j][0] - p[i][0]) * (q[1] - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) c = !c; return c; };
+// Clasifica cada pieza: la zona de la calzada no se construye, lo que cruza la vía va elevado y el resto a nivel
+function pieces(ch, estac, roads){
+  const L = [];
+  for (const f of estac || []){ const g = f.geometry, pr = f.properties; if (!g || pr.externa === 't' || /^externa/i.test(pr.secciontipo || '')) continue; // "Externa": pedazo de calzada donde arrima el bus
+    for (const poly of g.type === 'MultiPolygon' ? g.coordinates : [g.coordinates]){ const [p, area] = ring(poly, ch.loc); if (p.length < 3 || area < 5 || area > 6000) continue; L.push({p, geo: poly[0].map(q => [q[1], q[0]]), kind: /^vagon/i.test(pr.secciontipo) ? 'Vagon' : pr.secciontipo, x: p.reduce((s, q) => s + q[0], 0) / p.length, y: p.reduce((s, q) => s + q[1], 0) / p.length}); } }
+  const wag = L.filter(e => e.kind === 'Vagon'), lines = roads.map(s => s.map(q => ch.loc([q[1], q[0]])));
+  const near = lines.flatMap(l => l.slice(1).map((b, i) => [l[i], b])).filter(([a, b]) => dseg([0, 0], a, b) < ch.h * 1.6);
+  for (const e of L){
+    if (/^(vagon|transici|plataforma|edificio)/i.test(e.kind)) continue;
+    let b = null; for (const q of wag){ const d = Math.hypot(q.x - e.x, q.y - e.y); if (d < 130 && (!b || d < b.d)) b = {d, q}; }
+    if (b){ const u = axis(b.q.p); if (Math.max(...e.p.map(q => Math.abs((q[0] - b.q.x) * u[1] - (q[1] - b.q.y) * u[0]))) > 6.5) e.up = true; }
+    if (!e.up) for (const [s, t] of near){ const l = Math.hypot(t[0] - s[0], t[1] - s[1]); if (l < 1) continue; const u = [(t[0] - s[0]) / l, (t[1] - s[1]) / l], x = axis(e.p); if (Math.abs(u[0] * x[0] + u[1] * x[1]) > .82 && e.p.length < 6) continue; let on = 0; for (let k = 0; k <= l && !on; k += 1.5) if (within([s[0] + u[0] * k, s[1] + u[1] * k], e.p)) on = 1; if (on && Math.abs(u[0] * x[0] + u[1] * x[1]) <= .82){ e.up = true; break; } }
   }
+  return {L, free: a => near.every(([s, t]) => dseg(a, s, t) > 3.2)};
+}
+function build(ch, casas, arboles, est){
+  const M = new Mesh(24000), inside = (x, y) => Math.abs(x) <= ch.h && Math.abs(y) <= ch.h, uv = (x, y) => [.5 + x / (2 * ch.h * (1 + 2 * PAD)), .5 - y / (2 * ch.h * (1 + 2 * PAD))], W = [255, 255, 255];
+  const wag = est.L.map(e => [e.x, e.y]);
+  for (const e of est.L) if (inside(e.x, e.y)){ if (e.up) bridge(M, e.p, est.free); else station(M, e.p, e.kind); }
   let balcones = 0; const tope = ch.d < 280 ? 1100 : 260;
   for (const f of casas || []){
     const fl = f.properties.CONNPISOS; if (!(fl > 0) || !f.geometry) continue;
@@ -147,6 +170,9 @@ class City {
     this.ground = {id: 'foto-cerca', type: 'custom', renderingMode: '2d', onAdd(m, gl){ me.init(m, gl); }, render(gl, a){ me.draw(gl, a, true); }};
     this.solid = {id: 'ciudad', type: 'custom', renderingMode: '3d', render(gl, a){ me.draw(gl, a, false); }, onRemove(m, gl){ me.dead = true; for (const c of me.ch.values()) me.free(c); gl.deleteProgram(me.p); }};
   }
+  roads(){ return this.lines ? this.lines() : []; }
+  // Piezas a nivel del piso cerca del bus (para que ningún bus pase por encima de un vagón)
+  stations(){ return [...this.ch.values()].flatMap(c => c.est || []); }
   static ok(gl){ return typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext; }
   init(map, gl){
     this.map = map; this.gl = gl; if (!City.ok(gl)){ this.bad = true; return; }
@@ -196,9 +222,10 @@ class City {
     if (c.gone) return;
     const e = '&geometry=' + [lonOf(c.i / N), latOf((c.j + 1) / N), lonOf((c.i + 1) / N), latOf(c.j / N)].map(x => x.toFixed(6)).join(',') + '&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&geometryPrecision=6&f=geojson';
     const page = async n => { const u = CASAS + '?where=1%3D1&outFields=CONNPISOS&maxAllowableOffset=0.000003&orderByFields=OBJECTID&resultRecordCount=2000&resultOffset=' + n + e, g = async () => { const j = await get(u, 'json'); if (!j.features) throw new Error('sin datos'); return j.features; }; const f = await g().catch(async () => { await new Promise(r => setTimeout(r, 2500)); return g(); }); return f.length >= 2000 && n < 4000 ? f.concat(await page(n + 2000)) : f; };
-    const [casas, est, arb] = await Promise.all([page(0).catch(() => null), get(ESTAC + '?where=1%3D1&outFields=secciontipo,estacion' + e, 'json').then(j => j.features).catch(() => null), get(ARBOLES + '?where=Altura_Total%3E1.5&outFields=Altura_Total' + e, 'json').then(j => j.features).catch(() => null)]);
+    const [casas, est, arb] = await Promise.all([page(0).catch(() => null), get(ESTAC + '?where=1%3D1&outFields=secciontipo,estacion,externa' + e, 'json').then(j => j.features).catch(() => null), get(ARBOLES + '?where=Altura_Total%3E1.5&outFields=Altura_Total' + e, 'json').then(j => j.features).catch(() => null)]);
     if (c.gone || this.dead) return;
-    const M = build(c, casas, arb, est); c.stations = est ? est.length : 0; c.houses = casas ? casas.length : 0; c.trees = arb ? arb.length : 0; c.solid = true;
+    const E = pieces(c, est, this.roads()); c.est = E.L.filter(e => !e.up && Math.abs(e.x) <= c.h && Math.abs(e.y) <= c.h).map(e => e.geo); this.rev = (this.rev || 0) + 1;
+    const M = build(c, casas, arb, E); c.stations = est ? est.length : 0; c.houses = casas ? casas.length : 0; c.trees = arb ? arb.length : 0; c.solid = true;
     if (M.n){ c.mb = this.buf(M); c.n = M.n; } this.dirty(); this.onState(this);
   }
   dirty(){ try { this.map.triggerRepaint(); } catch(e){} }

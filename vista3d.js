@@ -43,7 +43,7 @@ function style(p){
       {id: 'edificios', type: 'fill-extrusion', ...S, 'source-layer': 'building', minzoom: 13.5, filter: ['!', ['has', 'hide_3d']], paint: {
         'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 5], 'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0], 'fill-extrusion-vertical-gradient': true,
         'fill-extrusion-color': ['case', ['>', ['coalesce', ['get', 'render_height'], 5], 30], p.tall, ['match', ['%', ['to-number', ['id'], 0], 5], 0, p.b[0], 1, p.b[1], 2, p.b[2], 3, p.b[3], p.b[4]]]}},
-      {id: 'calles', type: 'symbol', ...S, 'source-layer': 'transportation_name', minzoom: 14, layout: {'symbol-placement': 'line', 'symbol-spacing': 420, 'text-field': ['coalesce', ['get', 'name'], ['get', 'ref'], ''], 'text-font': ['Noto Sans Regular'], 'text-size': 13}, paint: {'text-color': p.txt, 'text-halo-color': p.halo, 'text-halo-width': 1.6}}
+      {id: 'calles', type: 'symbol', ...S, 'source-layer': 'transportation_name', minzoom: 14, filter: ['!=', ['downcase', ['coalesce', ['get', 'name'], '']], 'transmilenio'], layout: {'symbol-placement': 'line', 'symbol-spacing': 900, 'text-pitch-alignment': 'viewport', 'text-field': ['coalesce', ['get', 'name'], ['get', 'ref'], ''], 'text-font': ['Noto Sans Regular'], 'text-size': 13}, paint: {'text-color': p.txt, 'text-halo-color': p.halo, 'text-halo-width': 1.6}}
     ]};
 }
 
@@ -185,11 +185,14 @@ async function open(api, id){
   const el = document.createElement('div'); el.id = 'v3';
   el.innerHTML = '<div class="m"></div><div class="top"><div class="card"></div><div class="col3"><button class="x" aria-label="Cerrar la vista 3D">✕</button><button class="sv" aria-label="Ver fotos reales de esta calle en Google Street View">📷</button><button class="md" aria-label="Cambiar entre ciudad real y dibujo">🗺️</button></div></div><div class="cams"><button data-c="atras" class="on">🎥 Detrás</button><button data-c="chofer">🧑‍✈️ Conductor</button><button data-c="dron">🚁 Dron</button></div><div class="load"><div>🎥<br>Preparando la ciudad en 3D…</div></div>';
   document.body.append(el);
-  const night = !document.body.classList.contains('day'), v = V = {el, api, id, cam: 'atras', yaw: 0, zoom: 1, tilt: 0, st: new Map(), night, bus: api.get(id), t: 0, orbit: 0};
+  const night = !document.body.classList.contains('day'), v = V = {el, api, id, cam: 'atras', yaw: 0, zoom: 1, tilt: 0, st: new Map(), night, base: api, bus: api.get(id), t: 0, orbit: 0};
+  // En las troncales el recorrido oficial a veces pasa por encima del vagón: se corre el bus al carril de al lado
+  v.api = Object.create(api); v.api.pointAt = (d, a) => { const p = api.pointAt(d, a); if (!d.tr || !v.sta || !v.sta.length) return p; const m = shift(v, d, a); if (!m) return p; const q = vec(api.pointAt(d, a - 4), api.pointAt(d, a + 4)), l = Math.hypot(...q) || 1; return off(p, q[1] / l * m, -q[0] / l * m); };
   const q = s => el.querySelector(s), fail = t => { q('.load').hidden = false; q('.load').firstChild.textContent = '⚠ ' + t; q('.top').style.zIndex = 2; };
   v.real = localStorage.getItem('v3modo') !== 'dibujo';
   q('.md').onclick = () => { v.real = !v.real; try { localStorage.setItem('v3modo', v.real ? 'real' : 'dibujo'); } catch(e){} mode(v); };
   q('.sv').onclick = () => { const p = v.pos || [v.bus.lat, v.bus.lon], s = v.st.get(v.id); window.open('https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=' + p.map(x => x.toFixed(6)).join(',') + '&heading=' + Math.round(((s ? s.h : 0) % 360 + 360) % 360), '_blank', 'noopener'); };
+  v.ref = v.bus ? [v.bus.lat, v.bus.lon] : [4.65, -74.1];
   q('.x').onclick = close; history.pushState({v3: 1}, ''); addEventListener('popstate', close);
   q('.cams').onclick = e => { const b = e.target.closest('[data-c]'); if (!b) return; v.cam = b.dataset.c; v.yaw = v.tilt = 0; v.zoom = 1; v.from = null; for (const x of q('.cams').children) x.classList.toggle('on', x === b); };
   v.vis = () => { v.t = 0; if (!document.hidden && V === v) wake(v); }; document.addEventListener('visibilitychange', v.vis); wake(v);
@@ -203,7 +206,7 @@ async function open(api, id){
     map.on('error', () => {}); // una teja que no baje no daña la vista
     await new Promise((ok, no) => { map.once('style.load', ok); setTimeout(() => no(new Error('El mapa 3D no cargó. Revise la señal e intente otra vez.')), 25000); });
     if (V !== v) return;
-    v.layer = new Buses(night); v.city = new Ciudad3D.City(() => note(v)); map.addLayer(v.city.ground, 'edificios'); v.hills = new Ciudad3D.Hills(); map.addLayer(v.hills.layer, 'edificios');
+    v.layer = new Buses(night); v.city = new Ciudad3D.City(() => note(v)); v.city.lines = () => { const D = new Set(); for (const x of [v.bus, ...(v.others || [])]) if (x.m && api.type(x) === 'T') D.add(x.m.d); return [...D].map(d => d.s); }; map.addLayer(v.city.ground, 'edificios'); v.hills = new Ciudad3D.Hills(); map.addLayer(v.hills.layer, 'edificios');
     if (b.m){
       const d = b.m.d, c = api.info(b).color, gj = f => ({type: 'geojson', data: {type: 'FeatureCollection', features: f}});
       map.addSource('ruta', gj([{type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: d.s.map(p => [p[1], p[0]])}}]));
@@ -243,6 +246,29 @@ function people(v, out){
     }
   }
 }
+// Metros a la derecha (+) o izquierda (−) que hay que correrse para no tocar una estación; suavizado para que no dé brincos
+function shift(v, d, a){
+  if (d.shRev !== v.rev){ d.sh = new Map(); d.shRev = v.rev; }
+  const raw = i => { let r = d.sh.get(i); if (r === undefined) d.sh.set(i, r = lane(v, d, i * 4)); return r; }, x = a / 4, i = Math.floor(x), f = x - i;
+  const dil = k => { let m = 0; for (let j = -5; j <= 5; j++){ const r = raw(k + j); if (Math.abs(r) > Math.abs(m)) m = r; } return m; }, sm = k => { const key = 's' + k; let r = d.sh.get(key); if (r === undefined){ r = 0; for (let j = -5; j <= 5; j++) r += dil(k + j) * (6 - Math.abs(j)) / 36; d.sh.set(key, r); } return r; };
+  return sm(i) * (1 - f) + sm(i + 1) * f;
+}
+function lane(v, d, a){
+  const A = v.base, p = vec(v.ref, A.pointAt(d, a)), P = v.sta.filter(s => p[0] > s.b[0] - 14 && p[0] < s.b[1] + 14 && p[1] > s.b[2] - 14 && p[1] < s.b[3] + 14); if (!P.length) return 0;
+  const g = vec(A.pointAt(d, a - 4), A.pointAt(d, a + 4)), l = Math.hypot(...g); if (l < .5) return 0; const nx = g[1] / l, ny = -g[0] / l;
+  const ok = m => { const x = p[0] + nx * m, y = p[1] + ny * m; return P.every(s => clear(s.p, x, y) > 2.3); };
+  if (ok(0)) return 0; for (let m = .5; m <= 11; m += .5){ if (ok(m)) return m; if (m > 3 && ok(3 - m)) return 3 - m; } return 0; // de preferencia a la derecha: la estación queda a la izquierda
+}
+function clear(p, x, y){ let c = false, m = 1e9; for (let i = 0, j = p.length - 1; i < p.length; j = i++){ const a = p[j], b = p[i], dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1e-9))); m = Math.min(m, Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy)); if ((b[1] > y) !== (a[1] > y) && x < (a[0] - b[0]) * (y - b[1]) / (a[1] - b[1]) + b[0]) c = !c; } return c ? -m : m; }
+// Cuando llegan estaciones nuevas: se rehace el carril y la línea de la ruta
+function lanes(v){
+  if (!v.city || v.rev === v.city.rev) return; v.rev = v.city.rev;
+  v.sta = v.city.stations().map(g => { const p = g.map(q => vec(v.ref, q)); return {p, b: [Math.min(...p.map(q => q[0])), Math.max(...p.map(q => q[0])), Math.min(...p.map(q => q[1])), Math.max(...p.map(q => q[1]))]}; });
+  const b = v.bus, s = v.st.get(v.id), src = v.map && v.map.getSource('ruta'); if (!src || !b.m || !b.m.d.tr || !s || !s.d) return;
+  const d = s.d, a0 = Math.max(0, s.a - 700), a1 = s.a + 900, C = []; let put = false; const mid = () => { put = true; for (let a = a0; a <= Math.min(a1, d.c[d.c.length - 1]); a += 4) C.push(v.api.pointAt(d, a)); };
+  d.s.forEach((p, i) => { if (d.c[i] < a0) C.push(p); else { if (!put) mid(); if (d.c[i] > a1) C.push(p); } });
+  src.setData({type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: C.map(p => [p[1], p[0]])}}]});
+}
 async function wake(v){ try { const l = await navigator.wakeLock.request('screen'); if (V === v) v.lock = l; else l.release(); } catch(e){} } // que no se apague la pantalla
 // Un dedo: girar alrededor del bus. Dos dedos: acercar o alejar.
 function touch(v){
@@ -260,9 +286,9 @@ function touch(v){
 function step(v, b, dt){
   const A = v.api, id = b.id || b.plate; let s = v.st.get(id);
   if (b.m){
-    const d = b.m.d, ta = A.along(b);
-    if (!s || s.d !== d || Math.abs(ta - s.a) > 900) v.st.set(id, s = {d, a: ta, v: b.speed || 0, h: headOf(d, ta, A) ?? b.head ?? 0});
-    const gap = ta - s.a, want = Math.max(0, Math.min(24, gap / 6)); // va cerrando la distancia con el dato real, sin saltos ni reversa
+    const d = b.m.d, ta = A.along(b); if (d.tr === undefined) d.tr = A.type(b) === 'T';
+    if (!s || s.d !== d || Math.abs(ta - s.a) > 600) v.st.set(id, s = {d, a: ta, v: b.speed || 0, h: headOf(d, ta, A) ?? b.head ?? 0});
+    const gap = ta - s.a, want = Math.max(0, Math.min(A.type(b) === 'T' ? 17 : 14, gap / 6)); // va cerrando la distancia con el dato real, sin saltos ni reversa
     s.v = near(s.v, want, 1 - Math.exp(-dt * 1.2)); s.a += s.v * dt;
     const h = headOf(d, s.a, A); if (h != null) s.h = turn(s.h, h, 1 - Math.exp(-dt * 5));
     s.p = A.pointAt(d, s.a);
@@ -321,6 +347,7 @@ function hud(v){
   const age = b.ts ? Date.now() / 1000 - b.ts : 0, km = Math.round((s ? s.v : b.speed || 0) * 3.6);
   const h = '<span class="tag" style="background:' + e(i.color) + '">' + e(i.short) + '</span><b>' + e(i.long || '') + '</b><div class="sub">' + (n ? '🚏 Próxima: <b>' + e(n.name) + '</b> · ' + e(n.dist) + '<br>' : '') + '⏱ ~' + km + ' km/h · ' + (age > 180 ? '⚠ sin dato nuevo ' : 'dato real de ') + e(A.ago(age)) + (v.msg ? '<br>' + e(v.msg) : '') + '</div>';
   if (h !== v.h) v.el.querySelector('.card').innerHTML = v.h = h;
+  if (v.real) lanes(v);
   if (v.city && v.pos && v.real) { v.city.update(v.pos, s ? s.h : 0); v.hills.update(v.pos); }
   // los otros buses que se ven alrededor
   if (v.pos && Date.now() - (v.oT || 0) > 2500){
