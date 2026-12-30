@@ -221,9 +221,9 @@ function frame(v, t){
   if (v.cam === 'chofer'){ const z = (s.h + v.yaw) * Math.PI / 180; from = fwd(6); hgt = 4.6; to = off(from, Math.sin(z) * 42, Math.cos(z) * 42); }
   else {
     if (v.cam === 'dron') v.orbit += dt * 5;
-    const dist = (v.cam === 'dron' ? 95 : A.type(b) === 'T' ? 58 : 48) * v.zoom, y = (v.yaw + (v.cam === 'dron' ? v.orbit + 180 : 0)) * Math.PI / 180;
+    const dist = (v.cam === 'dron' ? 68 : A.type(b) === 'T' ? 58 : 48) * v.zoom, y = (v.yaw + (v.cam === 'dron' ? v.orbit + 180 : 0)) * Math.PI / 180;
     let q = v.cam === 'dron' ? [Math.sin(y) * dist, Math.cos(y) * dist] : (() => { const w = [-Math.sin(r) * dist, -Math.cos(r) * dist]; return [w[0] * Math.cos(y) + w[1] * Math.sin(y), w[1] * Math.cos(y) - w[0] * Math.sin(y)]; })();
-    from = off(s.p, ...q); hgt = (v.cam === 'dron' ? 85 : 21) * v.zoom * (1 + v.tilt * .6);
+    from = off(s.p, ...q); hgt = (v.cam === 'dron' ? 115 : 21) * v.zoom * (1 + v.tilt * .6);
     if (v.cam === 'atras' && Math.abs(v.yaw) < 60) to = off(s.p, -q[0] * .85, -q[1] * .85);
   }
   // la cámara se mueve con un pequeño retraso, como en los videojuegos
