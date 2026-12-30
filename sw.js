@@ -1,7 +1,7 @@
 // Permite instalar la app. Busca primero la versión nueva (así los cambios llegan solos),
 // pero si la señal está mala o no hay, a los 3 segundos abre con la que quedó guardada en el celular.
-const C = 'buses-v41';
-const FILES = ['./', './manifest.json', './icon-192.png', './vista3d.js', './leaflet/leaflet.js', './leaflet/leaflet.css', './leaflet/images/marker-icon.png', './leaflet/images/marker-icon-2x.png', './leaflet/images/marker-shadow.png'];
+const C = 'buses-v42';
+const FILES = ['./', './manifest.json', './icon-192.png', './vista3d.js', './ciudad3d.js', './leaflet/leaflet.js', './leaflet/leaflet.css', './leaflet/images/marker-icon.png', './leaflet/images/marker-icon-2x.png', './leaflet/images/marker-shadow.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(FILES.map(f => new Request(f, {cache: 'reload'}))))); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('buses-') && x !== C && x !== 'buses-datos').map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

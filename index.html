@@ -1252,14 +1252,18 @@ function matchBus(b, ds){
   let best = null;
   ds.forEach((d, i) => {
     if (d.bb && (b.lat < d.bb[0] || b.lon < d.bb[1] || b.lat > d.bb[2] || b.lon > d.bb[3])) return; // muy lejos de este recorrido
-    const p = project(d, b.lat, b.lon);
-    if (p.off > 80) return;
-    let score = p.off;
-    if (b.head != null) score += angDiff(b.head, segBearing(d, p.seg)) > 90 ? 1000 : 0;
+    // si la ruta pasa dos veces por aquí (ida y regreso), decide el rumbo del bus y la parada que reporta
+    let p = null, score = Infinity; const si = b.stop ? d.p.indexOf(b.stop) : -1; if (si >= 0 && !d.pa) d.pa = stopAlongs(d);
+    for (const c of nearSegs(d, b.lat, b.lon)){
+      if (c.off > 80) continue;
+      const x = c.off + (b.head != null && angDiff(b.head, segBearing(d, c.seg)) > 90 ? 1000 : 0) + (si >= 0 && d.pa[si] >= 0 ? Math.min(70, Math.abs(d.pa[si] - c.along) / 25) : 0);
+      if (x < score){ score = x; p = c; }
+    }
+    if (!p) return;
     if (prevI === i) score -= 30;
     if (!best || score < best.score) best = {score, d, along: p.along, i};
   });
-  if (best && best.score < 900){ b.m = {d: best.d, along: best.along}; if (id && track[id]) track[id][6] = best.i; }
+  if (best && best.score < 990){ b.m = {d: best.d, along: best.along}; if (id && track[id]) track[id][6] = best.i; }
 }
 let matching = false;
 async function matchVisible(){
@@ -1304,8 +1308,33 @@ function travelMin(d, from, to, troncal, ownSpeed){
 }
 
 // Cuántas paradas le faltan al bus antes de llegar
+// Metros a los que queda cada parada. En rutas que van y vuelven por la misma avenida, la parada puede quedar cerca
+// de los dos tramos: se van ubicando en orden, para no confundir la ida con el regreso.
+function stopAlongs(d){
+  let prev = 0; const end = d.c[d.c.length - 1];
+  return d.p.map((sid, n) => {
+    const st = stopById[sid]; if (!st) return -1;
+    const cs = nearSegs(d, st[2], st[3]), best = Math.min(...cs.map(c => c.off));
+    if (n && n === d.p.length - 1 && end - prev < 3000){ const z = cs.filter(c => c.off < best + 60).pop(); if (z && z.along >= prev) return prev = z.along; }
+    const c = cs.find(c => c.off < Math.max(best + 30, 45) && c.along >= prev - 20) || cs.reduce((a, b) => b.off < a.off ? b : a);
+    if (c.along >= prev) prev = c.along;
+    return c.along;
+  });
+}
+// Todos los tramos del recorrido que pasan cerca de un punto (uno por cada pasada), en orden
+function nearSegs(d, lat, lon){
+  const k = Math.cos(lat * Math.PI / 180), all = []; let best = Infinity;
+  for (let i = 1; i < d.s.length; i++){
+    const ax = d.s[i - 1][1] * k, ay = d.s[i - 1][0], dx = d.s[i][1] * k - ax, dy = d.s[i][0] - ay, px = lon * k - ax, py = lat - ay;
+    const t = Math.max(0, Math.min(1, (px * dx + py * dy) / (dx * dx + dy * dy || 1e-18))), off = Math.hypot(px - t * dx, py - t * dy) * 111320;
+    all.push({off, along: d.c[i - 1] + t * (d.c[i] - d.c[i - 1]), seg: i}); if (off < best) best = off;
+  }
+  const lim = best + 60, out = []; let cur = null;
+  for (const c of all){ if (c.off > lim){ cur = null; continue; } if (cur && c.along - cur.last < 150){ cur.last = c.along; if (c.off < cur.off){ cur.off = c.off; cur.along = c.along; cur.seg = c.seg; } } else { cur = {...c, last: c.along}; out.push(cur); } }
+  return out;
+}
 function stopsBetween(d, from, to){
-  if (!d.pa) d.pa = d.p.map(sid => { const st = stopById[sid]; return st ? project(d, st[2], st[3]).along : -1; });
+  if (!d.pa) d.pa = stopAlongs(d);
   let n = 0; for (const a of d.pa) if (a > from + 30 && a < to - 30) n++;
   return n;
 }
@@ -1444,6 +1473,7 @@ async function arrivals(sid, onlyRoutes){
       if (!b.m) matchBus(b, all);
       let best = null;
       for (const d of ds){
+        if (!d.pa) stopsBetween(d, 0, 0);
         const sp = project(d, st[2], st[3]);
         if (sp.off > 300) continue;
         let ba;
@@ -1455,6 +1485,7 @@ async function arrivals(sid, onlyRoutes){
           if (b.head != null && angDiff(b.head, segBearing(d, bp.seg)) > 100) continue;
           ba = bp.along;
         }
+        const own = d.pa.filter((x, i) => d.p[i] === sid && x >= 0); if (own.length) sp.along = own.find(x => x >= ba - 20) ?? own[own.length - 1]; // la pasada correcta por el paradero
         if (ba > sp.along + 20) continue;
         const left = Math.max(0, sp.along - ba);
         if (!best || left < best.left) best = {left, d, from: ba, to: sp.along};
@@ -2212,7 +2243,8 @@ async function sendServerAlarm(kind, a){
   const lines = {}, secs = {};
   for (const r of rids){
     const d = (await loadPath(r)).find(x => x.p.includes(a.sid)); if (!d) continue;
-    const L = serverLine(d, project(d, st[2], st[3]).along, isTroncal(r));
+    if (!d.pa) stopsBetween(d, 0, 0); const to = d.pa[d.p.lastIndexOf(a.sid)];
+    const L = serverLine(d, to >= 0 ? to : project(d, st[2], st[3]).along, isTroncal(r));
     lines[r] = L.line; secs[r] = L.secs;
   }
   if (!Object.keys(lines).length) return;

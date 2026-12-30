@@ -30,3 +30,7 @@ El mapa usa [Leaflet](https://leafletjs.com) 1.9.4 (licencia BSD-2), guardado en
 ## Vista 3D (`vista3d.js`)
 
 Toque un bus → **🎥 Ver en 3D**. Motor [MapLibre GL JS](https://maplibre.org) 5.24.0 (BSD-3) y mapa de [OpenFreeMap](https://openfreemap.org) (gratis, sin clave) con datos de © OpenStreetMap y © OpenMapTiles. Se descarga solo al abrirla.
+
+### Ciudad real (`ciudad3d.js`)
+
+Datos abiertos del Distrito, sin clave: foto aérea 2017 (Fuerza Aérea Colombiana y UAECD), construcciones con número de pisos (Catastro Distrital) y censo del arbolado (Jardín Botánico de Bogotá). Algunas ortofotos del Distrito tienen licencia CC BY-NC: uso no comercial, citando la fuente. Los colores de las fachadas, las ventanas y la gente de los paraderos son ambientación.
