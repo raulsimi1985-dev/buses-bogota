@@ -88,45 +88,88 @@ function along(l, c, p){
   }
   return {a, off: Math.sqrt(best) * 111320};
 }
+// Segundos que faltan desde un punto del recorrido hasta el paradero. El celular manda ese tiempo ya calculado
+// (trancón, paradas y lo aprendido); si es una app vieja que no lo manda, se usa una velocidad promedio.
+function secsLeft(a, route, at){
+  const c = a.cums[route], T = a.secs && a.secs[route];
+  if (!T || T.length !== c.length) return Math.max(0, c[c.length - 1] - at) / (a.troncal ? 6.5 : 4.2);
+  let i = 1; while (i < c.length - 1 && c[i] < at) i++;
+  const f = Math.max(0, Math.min(1, (at - c[i - 1]) / ((c[i] - c[i - 1]) || 1)));
+  return Math.max(0, T[i - 1] + f * (T[i] - T[i - 1]));
+}
 async function checkAlarms(env){
-  let list = await env.ALARMS.get('alarms', 'json') || [];
-  const now = Date.now(), n0 = list.length;
-  list = list.filter(a => a.until > now);
-  let changed = list.length !== n0;
-  if (list.length){
+  const list = await env.ALARMS.get('alarms', 'json') || [], now = Date.now(), done = new Set();
+  for (const a of list) if (a.until <= now) done.add(a.id + a.until);
+  const on = list.filter(a => a.until > now);
+  if (on.length){
     const r = await fetch('https://gtfs.transmilenio.gov.co/positions.pb');
     if (r.ok){
-      const f = buses(new Uint8Array(await r.arrayBuffer())), keep = [];
-      for (const a of list){
-        let eta = null, who = '';
+      const f = buses(new Uint8Array(await r.arrayBuffer()));
+      // Dónde estaba cada bus en la revisión anterior: así se sabe si va más lento o más rápido de lo calculado
+      const old = await env.ALARMS.get('antes', 'json') || {t: 0, b: {}}, prev = now - old.t < 8 * 60000 ? old.b : {}, seen = {};
+      for (const a of on){
+        const near = []; let real = 0, plan = 0;
         for (const b of f.out){
           const L = a.lines[b.route]; if (!L) continue;
-          if (a.bus && (b.id || b.plate) !== a.bus) continue; // aviso de un bus específico
+          const id = b.id || b.plate;
           if (b.ts && now / 1000 - b.ts > 300) continue;
           const c = a.cums[b.route], p = along(L, c, [b.lat, b.lon]);
-          if (p.off > 150) continue;
-          const left = c[c.length - 1] - p.a; if (left < -30) continue;
-          const min = Math.max(0, left) / (a.troncal ? 6.5 : 4.2) / 60;
-          if (eta == null || min < eta){ eta = min; who = b.id || b.plate; }
-        }
-        let fire = false, title = '', body = '';
-        if (eta != null && a.kind === 'bus' && eta <= a.thr){ fire = true; title = '🚌 ¡Ya viene su ' + a.label + '!'; body = 'Llega a ' + a.stop + ' en unos ' + Math.max(1, Math.round(eta)) + ' min.'; }
-        if (eta != null && a.kind === 'salir' && eta - a.walk <= 1.5 && eta >= a.walk - 2){ fire = true; title = '⏰ ¡Salga ya!'; body = 'El ' + a.label + ' pasa por ' + a.stop + ' en unos ' + Math.round(eta) + ' min y usted tarda ' + Math.round(a.walk) + ' caminando.'; }
-        if (fire){ try { await sendPush(env, a.sub, {title, body, tag: 'cuenta-' + a.id}); } catch (e) {} changed = true; }
-        else {
-          keep.push(a);
-          // ⏳ cuenta regresiva: se actualiza cada minuto en silencio (la misma notificación)
-          const left = eta == null ? null : a.kind === 'salir' ? eta - a.walk : eta;
-          if (left != null && left <= 20){
-            const t = a.kind === 'salir' ? '⏳ Salga en ' + Math.max(1, Math.round(left)) + ' min' : '⏳ ' + a.label + ' llega en ' + Math.max(1, Math.round(eta)) + ' min';
-            try { await sendPush(env, a.sub, {title: t, body: (a.kind === 'salir' ? 'El ' + a.label + ' pasa por ' : 'A ') + a.stop, tag: 'cuenta-' + a.id, silent: true}); } catch (e) {}
+          if (p.off > 100) continue;
+          seen[id] = [b.lat, b.lon, b.ts || 0];
+          let quiet = false;
+          const o = prev[id];
+          if (o && b.ts > o[2] + 30){
+            const q = along(L, c, o);
+            if (q.off <= 100){
+              if (p.a < q.a - 150) continue; // va de para atrás en la línea: es el sentido contrario
+              const want = secsLeft(a, b.route, q.a) - secsLeft(a, b.route, p.a);
+              if (p.a < c[c.length - 1] - 30){ real += b.ts - o[2]; plan += want; }
+              quiet = p.a - q.a < 25;
+            }
           }
+          if (a.bus && id !== a.bus) continue; // aviso de un bus específico
+          if (c[c.length - 1] - p.a < 1 && mdist([b.lat, b.lon], L[L.length - 1]) > 60) continue; // ya pasó el paradero
+          near.push({s: secsLeft(a, b.route, p.a), age: b.ts && !quiet ? Math.min(45, Math.max(0, now / 1000 - b.ts)) : 0});
+        }
+        // Trancón en vivo: con al menos 3 minutos de recorrido observado se corrige la mitad de la diferencia
+        const k = real >= 180 ? 0.5 + 0.5 * Math.max(0.6, Math.min(2, real / Math.max(plan, 1))) : 1;
+        let mins = near.map(x => Math.max(0, x.s * k - x.age) / 60).sort((x, y) => x - y);
+        if (a.kind === 'salir') mins = mins.filter(m => m >= a.walk - 1); // el que ya no alcanza no cuenta: se espera el siguiente
+        const eta = mins.length ? mins[0] : null;
+        if (eta == null) continue;
+        let title = '', body = '';
+        if (a.kind === 'bus' && eta <= a.thr + 0.5){ title = '🚌 ¡Ya viene su ' + a.label + '!'; body = 'Llega a ' + a.stop + ' en unos ' + Math.max(1, Math.round(eta)) + ' min.'; }
+        if (a.kind === 'salir' && eta - a.walk <= 1.5){ title = '⏰ ¡Salga ya!'; body = 'El ' + a.label + ' pasa por ' + a.stop + ' en unos ' + Math.round(eta) + ' min y usted tarda ' + Math.round(a.walk) + ' caminando.'; }
+        if (title){ try { await sendPush(env, a.sub, {title, body, tag: 'cuenta-' + a.id}); } catch (e) {} done.add(a.id + a.until); continue; }
+        // ⏳ cuenta regresiva: se actualiza cada minuto en silencio (la misma notificación)
+        const left = a.kind === 'salir' ? eta - a.walk : eta;
+        if (left <= 20){
+          const t = a.kind === 'salir' ? '⏳ Salga en ' + Math.max(1, Math.round(left)) + ' min' : '⏳ ' + a.label + ' llega en ' + Math.max(1, Math.round(eta)) + ' min';
+          try { await sendPush(env, a.sub, {title: t, body: (a.kind === 'salir' ? 'El ' + a.label + ' pasa por ' : 'A ') + a.stop, tag: 'cuenta-' + a.id, silent: true}); } catch (e) {}
         }
       }
-      list = keep;
+      // Cada 2 minutos y solo si hay avisos puestos: el plan gratis deja guardar 1.000 veces al día
+      if (now - old.t > 110000 && Object.keys(seen).length) try { await env.ALARMS.put('antes', JSON.stringify({t: now, b: seen})); } catch (e) {}
     }
   }
-  if (changed) await env.ALARMS.put('alarms', JSON.stringify(list));
+  if (done.size){ // se vuelve a leer, por si mientras tanto llegó un aviso nuevo
+    const cur = await env.ALARMS.get('alarms', 'json') || [];
+    await env.ALARMS.put('alarms', JSON.stringify(cur.filter(a => !done.has(a.id + a.until))));
+  }
+}
+// Retrasos: del archivo de toda la ciudad se dejan solo los viajes de las rutas pedidas, sin leer lo demás
+function onlyRoutes(b, want){
+  const parts = [], vi = p => { let r = 0, m = 1, x; do { x = b[p++]; r += (x & 127) * m; m *= 128; } while (x >= 128); return [r, p]; };
+  const skip = (p, w) => { if (w === 0) return vi(p)[1]; if (w === 1) return p + 8; if (w === 5) return p + 4; if (w === 2){ const [l, q] = vi(p); return q + l; } throw new Error('wire'); };
+  const find = (s, e, f) => { let p = s; while (p < e){ const [k, q] = vi(p); if (k === f * 8 + 2){ const [l, t] = vi(q); return [t, t + l]; } p = skip(q, k & 7); } return null; };
+  let p = 0;
+  while (p < b.length){
+    const s = p, [k, q] = vi(p); p = skip(q, k & 7);
+    if (k !== 18){ parts.push(b.subarray(s, p)); continue; } // encabezado
+    const [, t] = vi(q), u = find(t, p, 3), tr = u && find(u[0], u[1], 1), rt = tr && find(tr[0], tr[1], 5);
+    if (tr && (!rt || want.has(str(b, rt)))) parts.push(b.subarray(s, p));
+  }
+  return cat(...parts);
 }
 async function saveAlarm(env, a){
   let list = await env.ALARMS.get('alarms', 'json') || [];
@@ -165,6 +208,14 @@ export default {
         }
         return out({r});
       }
+      if (q.get('viajes')) {
+        const want = new Set((q.get('routes') || '').split(',').filter(Boolean).slice(0, 100));
+        const r = await fetch('https://gtfs.transmilenio.gov.co/tripupdates.pb', {cf:{cacheTtl:60, cacheEverything:true}});
+        if (!r.ok) return out({error:'HTTP '+r.status}, 502);
+        let b = new Uint8Array(await r.arrayBuffer());
+        if (b[0] === 0x1f && b[1] === 0x8b) b = new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+        return new Response(onlyRoutes(b, want), {headers:{'Access-Control-Allow-Origin':'*','Content-Type':'application/octet-stream','Cache-Control':'no-store'}});
+      }
       if (q.get('tm')) {
         const r = await fetch('https://gtfs.transmilenio.gov.co/positions.pb', {cf:{cacheTtl:10, cacheEverything:true}});
         if (!r.ok) return out({error:'HTTP '+r.status}, 502);
@@ -172,7 +223,7 @@ export default {
         const box = q.get('box') ? q.get('box').split(',').map(Number) : null, rs = q.get('routes') ? q.get('routes').split(',') : null;
         const b = f.out.filter(x => (!rs || rs.includes(x.route)) && (!box || (x.lat >= box[0] && x.lon >= box[1] && x.lat <= box[2] && x.lon <= box[3])))
           .map(x => [x.route || '', Math.round(x.lat * 1e5) / 1e5, Math.round(x.lon * 1e5) / 1e5, x.plate || '', x.stop || '', x.ts || 0, x.id || '', x.trip || '', x.vid || '', x.occ ?? null, x.pct ?? null]);
-        return out({v:2, ts:f.ts, total:f.out.length, b});
+        return out({v:3, ts:f.ts, total:f.out.length, b});
       }
       const u = q.get('u');
       if (u) {

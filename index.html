@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="leaflet/leaflet.css">
 <style>
 :root{--tm:#d7261e;--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#e6edf3;--mute:#8b949e;--acc:#2ea043;--warn:#d29922;--bad:#f85149;--glass:rgba(13,17,23,.92);--ring:#3d2a00}
 /* Modo día (de 6 a. m. a 6 p. m.) */
@@ -214,7 +214,7 @@ body.big .lbl{font-size:14px}body.big .leaflet-popup-content{font-size:17px}body
   <div><button id="save">Guardar</button> <button class="sec" id="close">Cerrar</button></div>
 </dialog>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="leaflet/leaflet.js"></script>
 <script>
 {
 // ---------- Modo día / noche automático ----------
@@ -1378,18 +1378,47 @@ function decodeTripsBg(b){
     });
   } catch(e){ return Promise.resolve(decodeTrips(b)); }
 }
-async function loadTrips(){
-  if (document.hidden) return;
-  for (const s of sources()){
-    try {
-      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 25000);
-      const r = await fetch(s.url(TRIPS + '?t=' + Date.now()), {signal: ctl.signal, cache: 'no-store'}); clearTimeout(t);
-      if (!r.ok) continue;
-      const x = await decodeTripsBg(await ungzip(await r.arrayBuffer()));
-      tripDelay = x.td; vehDelay = x.vd; canceled = x.cx; ghosts = x.gh; if (filter) renderRoutePanel(); return;
-    } catch(e){}
-  }
+// Solo se piden los retrasos de las rutas que está mirando (la ruta abierta, el paradero abierto, los buses que sigue).
+// El servidor propio (versión 3) manda solo esas; con uno más viejo se baja el archivo completo, pero solo si hace falta.
+const TRIPS_AGE = 300000;
+const tripsAt = {}; // ruta → cuándo se pidió
+let popupRoute = '', tripsBusy = false, smallBad = false; // smallBad: el servidor propio no pudo; se usa el archivo completo
+function tripRoutes(){
+  return [...new Set([...(filter || []), ...hls.flatMap(h => h.ids), ...follows.map(w => w.route), ...(openStop && $('stopDlg').open ? stopRoutes[openStop] || [] : []), popupRoute].filter(Boolean))];
 }
+async function loadTrips(){
+  if (document.hidden || tripsBusy || !feedTs) return;
+  const now = Date.now(), need = tripRoutes().filter(r => now - (tripsAt[r] || 0) > TRIPS_AGE).sort().slice(0, 80);
+  if (!need.length) return;
+  tripsBusy = true;
+  try {
+    const small = serverV >= 3 && googleMode && !smallBad;
+    const urls = small ? [WORKER + '?viajes=1&routes=' + enc(need.join(','))] : sources().map(x => x.url(TRIPS + '?t=' + now));
+    for (const url of urls){
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 25000);
+      try {
+        const r = await fetch(url, {signal: ctl.signal, cache: 'no-store'});
+        if (!r.ok) continue;
+        const x = await decodeTripsBg(await ungzip(await r.arrayBuffer()));
+        if (small){
+          Object.assign(tripDelay, x.td); Object.assign(vehDelay, x.vd);
+          for (const k of need){ tripsAt[k] = now; delete canceled[k]; delete ghosts[k]; if (x.cx[k]) canceled[k] = x.cx[k]; if (x.gh[k]) ghosts[k] = x.gh[k]; }
+        } else {
+          tripDelay = x.td; vehDelay = x.vd; canceled = x.cx; ghosts = x.gh;
+          for (const k in routes) tripsAt[k] = now; // vino toda la ciudad
+        }
+        if (filter) renderRoutePanel();
+        if (openStop && $('stopDlg').open) showStop(openStop);
+        for (const it of live) if (it.b.route === popupRoute && it.m.isPopupOpen && it.m.isPopupOpen()) it.m.getPopup().update();
+        return;
+      } catch(e){} finally { clearTimeout(t); }
+    }
+    if (small) smallBad = true;
+    for (const k of need) tripsAt[k] = now - TRIPS_AGE + 30000; // falló: se reintenta en 30 s, sin insistir de más
+  } finally { tripsBusy = false; }
+}
+map.on('popupopen', e => { const it = live.find(x => x.m.getPopup && x.m.getPopup() === e.popup); popupRoute = it ? it.b.route : ''; if (popupRoute) loadTrips(); });
+map.on('popupclose', () => { popupRoute = ''; });
 function busDelay(b){ const v = (b.trip && tripDelay[b.trip]) ?? (b.vid && vehDelay[b.vid]) ?? (b.id && vehDelay[b.id]); return v == null ? null : v; }
 function delayHtml(b){
   const d = busDelay(b); if (d == null || Math.abs(d) < 120) return '';
@@ -1448,7 +1477,7 @@ const kmTxt = d => d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1) + ' k
 let openStop = null;
 async function showStop(sid){
   const st = stopById[sid]; if (!st) return;
-  openStop = sid; favLabel(); addRecent({t: 's', label: st[1], sid, lat: st[2], lon: st[3]});
+  openStop = sid; favLabel(); setTimeout(loadTrips, 0); addRecent({t: 's', label: st[1], sid, lat: st[2], lon: st[3]});
   $('stopName').textContent = st[1];
   $('stopCode').textContent = st[4] ? 'Código ' + st[4] : '';
   if (!$('stopDlg').open) $('stopDlg').showModal();
@@ -1480,7 +1509,7 @@ async function showStop(sid){
   const rows = list.filter(x => { const k = routeInfo(x.rid).short; seenR[k] = (seenR[k] || 0) + 1; return seenR[k] <= 2; }).slice(0, 10);
   $('stopEta').innerHTML = rows.length ? rows.map(x => { const r = busLabel(x.b), rg = routeInfo(x.rid);
     const dl = busDelay(x.b), dtx = dl != null && Math.abs(dl) >= 120 ? ' <span style="color:' + (dl > 0 ? 'var(--warn)' : 'var(--acc)') + '">' + (dl > 0 ? '+' : '−') + Math.round(Math.abs(dl) / 60) + ' min</span>' : '';
-    return '<div class="row" data-lat="' + x.b.lat + '" data-lon="' + x.b.lon + '"><b>' + busMini(x.rid) + '<span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> ' + fresh(x.b)[1] + ' <span class="muted">' + kmTxt(x.left) + (x.nStops ? ' · ' + x.nStops + ' paradas' : '') + (byR[r.short] && byR[r.short].every ? ' · pasa cada ~' + etaTxt(byR[r.short].every) : '') + '</span>' + (together.has(x) ? ' <span class="pg">🚌🚌 pegado</span>' : '') + dtx + '</b>' +
+    return '<div class="row" data-lat="' + x.b.lat + '" data-lon="' + x.b.lon + '"><b>' + busMini(x.rid) + '<span class="tag" style="background:' + esc(r.color) + ';padding:2px 8px">' + esc(r.short) + '</span> ' + fresh(x.b)[1] + ' <span class="muted">' + kmTxt(x.left) + (x.nStops ? ' · ' + x.nStops + ' paradas' : '') + (byR[r.short] && byR[r.short].every > 0 ? ' · pasa cada ~' + etaTxt(byR[r.short].every) : '') + '</span>' + (together.has(x) ? ' <span class="pg">🚌🚌 pegado</span>' : '') + dtx + '</b>' +
       '<span><span class="' + etaCls(x.min) + '">' + etaTxt(x.min) + '</span> <button class="mini" data-alarm="' + esc(sid) + '|' + esc(rg.short) + '|' + esc(r.short) + '">🔔</button> <button class="mini" data-leave="' + esc(sid) + '|' + esc(rg.short) + '|' + esc(r.short) + '">⏰</button></span></div>'; }).join('')
     : '<div class="muted">No veo buses acercándose a este paradero ahora mismo.</div>';
   for (const n of Object.keys(groups)){ const g = ghostNote(groups[n], n); if (g) notes.push(g); }
@@ -1512,7 +1541,7 @@ function beep(){
 }
 function setAlarm(sid, short, label){
   const st = stopById[sid]; if (!st) return;
-  alarm = {sid, short, label: label || short, name: st[1], min: 4};
+  alarm = {sid, short, label: label || short, name: st[1], min: 4, at: Date.now()};
   try { localStorage.setItem('busAlarm', JSON.stringify(alarm)); } catch(e){}
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
   sendServerAlarm('bus', alarm); checkAlarm();
@@ -1533,7 +1562,8 @@ async function checkAlarm(){
   if (ring){
     const id = next.b.id || next.b.plate;
     if (!rang[id]){
-      rang[id] = 1;
+      rang[id] = 1; alarm.rung = 1;
+      try { localStorage.setItem('busAlarm', JSON.stringify(alarm)); } catch(e){}
       try { navigator.vibrate && navigator.vibrate([400, 200, 400, 200, 600]); } catch(e){}
       beep();
       try { if ('Notification' in window && Notification.permission === 'granted') notify('¡Ya viene su ' + (alarm.label || alarm.short) + '!', {body: 'Llega a ' + alarm.name + ' ' + enT(next.min) + '.', icon: 'icon-192.png', tag: 'bus'}); } catch(e){}
@@ -1723,14 +1753,25 @@ function checkFollowAl(){
   }
   renderBars();
 }
+// Recorrido hasta el paradero (últimos 15 km) y cuántos segundos faltan desde cada punto,
+// calculados igual que en la app: con el trancón del momento, las paradas y lo que la app ha aprendido.
+function serverLine(d, to, tr){
+  const from = Math.max(0, to - 15000);
+  let pts = slicePath(d, from, to), at = [from];
+  for (let i = 0; i < d.c.length; i++) if (d.c[i] > from && d.c[i] < to) at.push(d.c[i]);
+  at.push(to);
+  const step = Math.ceil(pts.length / 300), keep = (x, i) => i % step === 0 || i === pts.length - 1;
+  if (step > 1){ at = at.filter(keep); pts = pts.filter(keep); }
+  const secs = at.map(a => Math.round((travelMin(d, a, to, tr) * 60 + stopsBetween(d, a, to) * (tr ? 25 : 10)) * learnK(tr)));
+  return {line: pts.map(p => [+p[0].toFixed(5), +p[1].toFixed(5)]), secs};
+}
 // Con la app cerrada avisa el servidor propio (solo si ya tiene la versión que sabe seguir un bus específico)
 function sendBusAlarm(w, x){
   if (!pushSub || serverV < 2) return;
   const post = o => fetch(WORKER + '?alarm=1', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: devId + '-sigue' + w.slot, ...o})}).catch(() => {});
   if (!x){ post({}); return; }
-  let pts = slicePath(x.d, 0, x.to); const step = Math.ceil(pts.length / 150);
-  if (step > 1) pts = pts.filter((p, i) => i % step === 0 || i === pts.length - 1);
-  post({sub: pushSub, kind: 'bus', bus: w.id, label: followName(w), stop: 'donde está usted', lines: {[x.b.route]: pts.map(p => [+p[0].toFixed(5), +p[1].toFixed(5)])}, thr: AL_MIN, walk: 0, troncal: isTroncal(x.b.route), until: Date.now() + 3 * 3600e3});
+  const L = serverLine(x.d, x.to, isTroncal(x.b.route));
+  post({sub: pushSub, kind: 'bus', bus: w.id, label: followName(w), stop: 'donde está usted', lines: {[x.b.route]: L.line}, secs: {[x.b.route]: L.secs}, thr: AL_MIN, walk: 0, troncal: isTroncal(x.b.route), until: Date.now() + 3 * 3600e3});
 }
 
 // ---------- Barras de arriba: una sola tira cuando sigue varias cosas; se abre con ▾ ----------
@@ -2144,19 +2185,26 @@ async function sendServerAlarm(kind, a){
   if (!a){ fetch(WORKER + '?alarm=1', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id})}).catch(() => {}); return; }
   const st = stopById[a.sid]; if (!st) return;
   const rids = (stopRoutes[a.sid] || []).filter(r => routeInfo(r).short === a.short);
-  const lines = {};
+  const lines = {}, secs = {};
   for (const r of rids){
-    const d = (await loadPath(r))[0]; if (!d) continue;
-    const to = project(d, st[2], st[3]).along;
-    let pts = slicePath(d, 0, to); const step = Math.ceil(pts.length / 150);
-    if (step > 1) pts = pts.filter((p, i) => i % step === 0 || i === pts.length - 1);
-    lines[r] = pts.map(p => [+p[0].toFixed(5), +p[1].toFixed(5)]);
+    const d = (await loadPath(r)).find(x => x.p.includes(a.sid)); if (!d) continue;
+    const L = serverLine(d, project(d, st[2], st[3]).along, isTroncal(r));
+    lines[r] = L.line; secs[r] = L.secs;
   }
   if (!Object.keys(lines).length) return;
   fetch(WORKER + '?alarm=1', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({
-    id, sub: pushSub, kind, label: a.label || a.short, stop: st[1], lines, thr: a.min || 4, walk: a.walk || 0,
-    troncal: rids.some(isTroncal), until: Date.now() + 3 * 3600e3})}).catch(() => {});
+    id, sub: pushSub, kind, label: a.label || a.short, stop: st[1], lines, secs, thr: a.min || 4, walk: a.walk || 0,
+    troncal: rids.some(isTroncal), until: (a.at || Date.now()) + 3 * 3600e3})}).catch(() => {});
 }
+// Al salir de la app se le manda al servidor el trancón de ese momento, para que el aviso siga siendo exacto.
+// Si ya sonó, no se vuelve a mandar (sonaría dos veces).
+let refreshedAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden || !pushSub || Date.now() - refreshedAt < 120000) return;
+  const ok = a => a && a.at && !a.rung && Date.now() - a.at < 3 * 3600e3;
+  if (ok(alarm)){ refreshedAt = Date.now(); sendServerAlarm('bus', alarm); }
+  if (ok(leave)){ refreshedAt = Date.now(); sendServerAlarm('salir', leave); }
+});
 
 // ---------- ⏳ Cuenta regresiva en la notificación (se actualiza sola, sin sonar) ----------
 const cd = {bus: null, leave: null};
@@ -2181,7 +2229,7 @@ function setLeave(sid, short, label){
   const ans = prompt('¿Cuántos minutos se demora caminando hasta ' + st[1] + '?', walk || 5);
   if (ans === null) return;
   walk = Math.max(0, parseInt(ans, 10) || walk || 5);
-  leave = {sid, short, label: label || short, name: st[1], walk};
+  leave = {sid, short, label: label || short, name: st[1], walk, at: Date.now()};
   try { localStorage.setItem('busLeave', JSON.stringify(leave)); } catch(e){}
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
   sendServerAlarm('salir', leave); checkLeave();
@@ -2199,7 +2247,8 @@ async function checkLeave(){
   cd.leave = {t: now ? '⏰ ¡Salga ya!' : '⏳ Salga ' + enT(inMin), b: 'El ' + leave.label + ' pasa por ' + leave.name + ' ' + enT(next.min), m: inMin}; countdown();
   const id = next.b.id || next.b.plate;
   if (now && !leaveRang[id]){
-    leaveRang[id] = 1;
+    leaveRang[id] = 1; leave.rung = 1;
+    try { localStorage.setItem('busLeave', JSON.stringify(leave)); } catch(e){}
     try { navigator.vibrate && navigator.vibrate([500, 200, 500, 200, 800]); } catch(e){}
     beep();
     try { if ('Notification' in window && Notification.permission === 'granted') notify('⏰ ¡Salga ya!', {body: 'El ' + leave.label + ' pasa por ' + leave.name + ' ' + enT(next.min) + '.', icon: 'icon-192.png', tag: 'leave'}); } catch(e){}
@@ -2242,7 +2291,7 @@ updateHl(); checkDest(); pushStatus();
 refresh();
 setInterval(poll, 1000);
 // Alertas, retrasos y qué tan lleno va: solo con la app a la vista; al volver, se piden si ya están viejos
-const extras = [[loadAlerts, 120000, 0], [loadTrips, 300000, Date.now() - 280000], [loadOcc, 60000, 0]];
+const extras = [[loadAlerts, 120000, 0], [loadTrips, 5000, 0], [loadOcc, 60000, 0]];
 let extrasOn = false;
 function runExtras(){ if (document.hidden || !extrasOn) return; const now = Date.now(); for (const x of extras) if (now - x[2] >= x[1]){ x[2] = now; x[0](); } }
 dataReady.then(() => { extrasOn = true; runExtras(); }); setInterval(runExtras, 5000);

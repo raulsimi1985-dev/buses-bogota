@@ -1,11 +1,19 @@
-// Permite instalar la app. Siempre busca la versión nueva primero (así los cambios llegan solos).
-const C = 'buses-v38';
-self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(['./', './index.html', './manifest.json', './icon-192.png']))); });
-self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== C && x !== 'buses-datos').map(x => caches.delete(x)))).then(() => self.clients.claim())));
+// Permite instalar la app. Busca primero la versión nueva (así los cambios llegan solos),
+// pero si la señal está mala o no hay, a los 3 segundos abre con la que quedó guardada en el celular.
+const C = 'buses-v39';
+const FILES = ['./', './manifest.json', './icon-192.png', './leaflet/leaflet.js', './leaflet/leaflet.css', './leaflet/images/marker-icon.png', './leaflet/images/marker-icon-2x.png', './leaflet/images/marker-shadow.png'];
+self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(FILES.map(f => new Request(f, {cache: 'reload'}))))); });
+self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('buses-') && x !== C && x !== 'buses-datos').map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (u.origin !== location.origin || u.pathname.endsWith('.pb') || u.pathname.includes('/data/') || e.request.method !== 'GET') return;
-  e.respondWith(fetch(e.request).then(r => { const cp = r.clone(); caches.open(C).then(c => c.put(e.request, cp)); return r; }).catch(() => caches.match(e.request)));
+  const key = e.request.mode === 'navigate' ? './' : e.request; // con ?seguir=… es la misma página
+  const saved = () => caches.open(C).then(c => c.match(key));
+  if (u.pathname.includes('/leaflet/')){ e.respondWith(saved().then(r => r || fetch(e.request).then(n => { if (n.ok){ const cp = n.clone(); caches.open(C).then(c => c.put(key, cp)).catch(() => {}); } return n; }))); return; } // la librería del mapa no cambia
+  const net = fetch(e.request).then(r => { if (r.ok){ const cp = r.clone(); caches.open(C).then(c => c.put(key, cp)).catch(() => {}); } return r; });
+  e.waitUntil(net.catch(() => {}));
+  const slow = new Promise(ok => setTimeout(ok, 3000)).then(saved).then(r => r || net);
+  e.respondWith(Promise.race([net, slow]).catch(() => saved().then(r => r || Response.error())));
 });
 
 // Avisos con la app cerrada

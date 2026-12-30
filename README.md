@@ -13,3 +13,16 @@ App independiente; no es oficial de TransMilenio.
 TransMilenio no deja que una página web lea sus datos directamente. La app prueba varios intermediarios públicos;
 si ninguno funciona, se puede montar uno propio gratis en Cloudflare Workers con el archivo `worker.js`
 y pegar su dirección en ⚙ Ajustes.
+
+### Avisos con la app cerrada y datos livianos (`worker.js`, versión 3)
+
+En Cloudflare, dentro del Worker `radar`:
+
+1. **KV:** crear un espacio llamado `ALARMS` y conectarlo al Worker (Bindings → KV namespace) con el nombre de variable `ALARMS`.
+2. **Código:** reemplazar todo el código por el de `worker.js` y desplegar.
+3. **Reloj:** Settings → Trigger events → Cron Triggers → `* * * * *` (cada minuto).
+4. En la app: ⚙ Ajustes → Activar avisos → Probar.
+
+Para comprobar la versión: abrir el Worker con `?tm=1&box=0,0,0,0`; debe responder `"v":3`.
+
+El mapa usa [Leaflet](https://leafletjs.com) 1.9.4 (licencia BSD-2), guardado en `leaflet/` para que la app abra sin señal.
